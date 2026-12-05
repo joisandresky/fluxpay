@@ -1,0 +1,181 @@
+use std::{sync::Arc, time::Duration};
+
+use axum::{
+    BoxError, Json, Router,
+    body::Body,
+    error_handling::HandleErrorLayer,
+    extract::{MatchedPath, Request},
+    http::{HeaderName, HeaderValue, Method, header},
+    middleware::{self, Next},
+    response::Response,
+    routing::get,
+};
+use tower::{ServiceBuilder, timeout::TimeoutLayer};
+use tower_http::cors::CorsLayer;
+use tower_http::trace::{DefaultOnRequest, DefaultOnResponse, TraceLayer};
+use tracing::Level;
+use ulid::Ulid;
+
+use crate::{errors::ApiError, handlers::user_handler::build_user_routes, state::AppState};
+
+tokio::task_local! {
+    pub(crate) static REQUEST_ID: String;
+}
+
+pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
+    let cors = CorsLayer::new()
+        .allow_origin(cors_origins)
+        .allow_methods([Method::GET, Method::HEAD, Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS])
+        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
+        .expose_headers([HeaderName::from_static("x-request-id")]);
+
+    Router::new()
+        .nest("/api/v1/auth", build_user_routes())
+        .route("/health", get(health))
+        .route("/", get(index_route))
+        .layer(
+            ServiceBuilder::new()
+                .layer(middleware::from_fn(with_request_id))
+                .layer(
+                    TraceLayer::new_for_http()
+                        .make_span_with(|request: &Request<Body>| {
+                            let route = request
+                                .extensions()
+                                .get::<MatchedPath>()
+                                .map_or("<unmatched>", MatchedPath::as_str);
+                            REQUEST_ID.with(|id| {
+                                tracing::info_span!(
+                                    "http_request",
+                                    method = %request.method(),
+                                    route,
+                                    request_id = %id,
+                                )
+                            })
+                        })
+                        .on_request(DefaultOnRequest::new().level(Level::INFO))
+                        .on_response(DefaultOnResponse::new().level(Level::INFO)),
+                )
+                .layer(cors)
+                .layer(HandleErrorLayer::new(|_: BoxError| async {
+                    ApiError::RequestTimeout
+                }))
+                .layer(TimeoutLayer::new(Duration::from_secs(10))),
+        )
+}
+
+async fn with_request_id(request: Request, next: Next) -> Response {
+    let request_id = Ulid::generate().to_string();
+    let header = HeaderValue::from_str(&request_id).expect("ULID is valid ASCII");
+    let mut response = REQUEST_ID.scope(request_id, next.run(request)).await;
+    response.headers_mut().insert("x-request-id", header);
+    response
+}
+
+async fn index_route() -> &'static str {
+    "Welcome to FluxPay!"
+}
+
+async fn health() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "status": "ok",
+    }))
+}
+
+#[cfg(test)]
+mod test {
+    use super::{AppState, Arc, build_routes};
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode, header},
+    };
+    use sqlx::postgres::PgPoolOptions;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn health_returns_ok_json() {
+        let request = Request::builder()
+            .method("GET")
+            .uri("/health")
+            .body(Body::empty())
+            .unwrap();
+
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/fluxpay")
+            .unwrap();
+        let response = build_routes(Vec::new())
+            .with_state(Arc::new(AppState::new(&pool)))
+            .oneshot(request)
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+
+        assert_eq!(body, serde_json::json!({ "status": "ok"}));
+    }
+
+    #[tokio::test]
+    async fn json_error_uses_server_request_id() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/fluxpay")
+            .unwrap();
+        let request = Request::post("/api/v1/auth/register")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-request-id", "client-id")
+            .body(Body::from("{}"))
+            .unwrap();
+        let response = build_routes(Vec::new())
+            .with_state(Arc::new(AppState::new(&pool)))
+            .oneshot(request)
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let request_id = response.headers()["x-request-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(request_id.parse::<ulid::Ulid>().is_ok());
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"]["request_id"], request_id);
+    }
+
+    #[tokio::test]
+    async fn cors_preflight_only_allows_configured_origins() {
+        let allowed_origin = "http://localhost:5173";
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/fluxpay")
+            .unwrap();
+        let app = build_routes(vec![allowed_origin.parse().unwrap()])
+            .with_state::<()>(Arc::new(AppState::new(&pool)));
+
+        for (origin, expected) in [
+            (allowed_origin, Some(allowed_origin)),
+            ("http://localhost:3000", None),
+        ] {
+            let request = Request::builder()
+                .method("OPTIONS")
+                .uri("/api/v1/auth/register")
+                .header(header::ORIGIN, origin)
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type")
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+
+            assert!(response.status().is_success());
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .map(|value| value.to_str().unwrap()),
+                expected
+            );
+        }
+    }
+}

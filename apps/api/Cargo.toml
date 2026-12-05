@@ -1,0 +1,24 @@
+[package]
+name = "fluxpay-api"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tokio.workspace = true
+axum.workspace = true
+anyhow.workspace = true
+envconfig.workspace = true
+dotenvy.workspace = true
+tracing.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+validator.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+ulid.workspace = true
+
+fluxpay-core.workspace = true
+fluxpay-telemetry.workspace = true
+fluxpay-infra.workspace = true

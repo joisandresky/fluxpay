@@ -1,0 +1,14 @@
+# Rust build artifacts
+target/
+
+# Keep the workspace lockfile
+**/Cargo.lock
+!/Cargo.lock
+
+# Local environment
+.env
+.env.*
+!.env.example
+
+# macOS metadata
+.DS_Store
