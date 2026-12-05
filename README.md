@@ -4,10 +4,16 @@ FluxPay is a self-hosted payment orchestration sandbox built with Rust and Postg
 
 ## Run locally
 
-Install Rust, PostgreSQL, and the SQLx CLI. Create an empty local PostgreSQL database named `fluxpay` and set its connection URL in `.env` at the repository root.
+Install Rust, Docker Compose, and the SQLx CLI. From the repository root, start PostgreSQL:
 
-```dotenv
-DATABASE_URL=postgres://fluxpay:local_password@127.0.0.1:5432/fluxpay
+```sh
+docker compose up -d --wait postgres
+```
+
+If you don't already have an `.env`, copy the example:
+
+```sh
+cp .env.example .env
 ```
 
 Apply the migrations before building. SQLx checks queries against the database at compile time.
@@ -30,3 +36,5 @@ curl -X POST http://127.0.0.1:8080/api/v1/auth/register \
 Registration returns `201 Created` with the account ID, email, and creation timestamp. Registering the same email again returns `409 Conflict`.
 
 Run the API tests against the migrated local schema with `cargo test --locked -p fluxpay-api`.
+
+`docker compose down` stops PostgreSQL and keeps the data volume.
