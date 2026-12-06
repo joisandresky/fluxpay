@@ -24,7 +24,8 @@ async fn main() -> anyhow::Result<()> {
     let address = format!("127.0.0.1:{}", api_config.app_port);
     let listener = TcpListener::bind(&address).await?;
 
-    let app = build_routes(cors_origins).with_state(Arc::new(AppState::new(&db_pool)));
+    let app = build_routes(cors_origins.clone())
+        .with_state(Arc::new(AppState::new(&db_pool, &api_config.app_env, cors_origins)));
 
     tracing::info!("API is running at port {}", api_config.app_port);
 

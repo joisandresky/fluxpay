@@ -36,7 +36,7 @@ impl std::fmt::Debug for User {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserResponse {
     pub id: String,
     pub email: String,
@@ -48,5 +48,13 @@ pub struct CreateUser {
     #[validate(email(message = "Invalid email format"))]
     pub email: String,
     #[validate(length(min = 8, message = "Password must be at least 8 characters long"))]
+    pub password: String,
+}
+
+#[derive(Clone, Validate, Deserialize)]
+pub struct AuthLogin {
+    #[validate(email(message = "Invalid email format"))]
+    pub email: String,
+    #[validate(length(min = 1, message = "Password cannot be empty"))]
     pub password: String,
 }

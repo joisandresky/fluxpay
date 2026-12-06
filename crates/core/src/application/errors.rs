@@ -1,7 +1,7 @@
 use thiserror::Error;
 use validator::ValidationErrors;
 
-use crate::application::ports::password_hasher::PasswordHashingError;
+use crate::application::ports::{password_hasher::PasswordHashingError, session_tokenizer::SessionTokenGenerationError};
 
 #[derive(Debug, Error)]
 pub enum CoreRepositoryError {
@@ -22,6 +22,9 @@ pub enum CoreUsecaseError {
     PasswordHashingError(#[from] PasswordHashingError),
 
     #[error(transparent)]
+    SessionTokenizerError(#[from] SessionTokenGenerationError),
+
+    #[error(transparent)]
     ValidationErrors(#[from] ValidationErrors),
 
     #[error("email already registered")]
@@ -29,4 +32,10 @@ pub enum CoreUsecaseError {
 
     #[error("invalid email")]
     InvalidEmail,
+
+    #[error("invalid credentials")]
+    InvalidCredentials,
+
+    #[error("invalid session")]
+    InvalidSession,
 }

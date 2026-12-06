@@ -19,7 +19,7 @@ impl PgUserRepository {
 #[async_trait::async_trait]
 impl UserRepository for PgUserRepository {
     async fn get_user_by_email(&self, email: &str) -> Result<Option<User>, CoreRepositoryError> {
-        let user = sqlx::query_as!(User, "SELECT * FROM users where email = $1", email)
+        let user = sqlx::query_as!(User, "SELECT * FROM users where email = $1 and deleted_at IS NULL", email)
             .fetch_optional(&self.db_pool)
             .await
             .map_err(|error| super::map_sqlx_error(error, None))?;
@@ -39,5 +39,14 @@ impl UserRepository for PgUserRepository {
         .map_err(|error| super::map_sqlx_error(error, Some("users_email_key")))?;
 
         Ok(resp)
+    }
+
+    async fn get_user_by_id(&self, user_id: &str) -> Result<Option<User>, CoreRepositoryError> {
+        let user = sqlx::query_as!(User, "SELECT * FROM users where id = $1 and deleted_at IS NULL", user_id)
+            .fetch_optional(&self.db_pool)
+            .await
+            .map_err(|error| super::map_sqlx_error(error, None))?;
+
+        Ok(user)
     }
 }

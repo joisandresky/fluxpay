@@ -16,7 +16,11 @@ use tower_http::trace::{DefaultOnRequest, DefaultOnResponse, TraceLayer};
 use tracing::Level;
 use ulid::Ulid;
 
-use crate::{errors::ApiError, handlers::user_handler::build_user_routes, state::AppState};
+use crate::{
+    errors::ApiError,
+    handlers::user_handler::{build_me_routes, build_user_routes},
+    state::AppState,
+};
 
 tokio::task_local! {
     pub(crate) static REQUEST_ID: String;
@@ -25,14 +29,25 @@ tokio::task_local! {
 pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
     let cors = CorsLayer::new()
         .allow_origin(cors_origins)
-        .allow_methods([Method::GET, Method::HEAD, Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS])
+        .allow_methods([
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
         .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
+        .allow_credentials(true)
         .expose_headers([HeaderName::from_static("x-request-id")]);
 
     Router::new()
         .nest("/api/v1/auth", build_user_routes())
+        .nest("/api/v1/me", build_me_routes())
         .route("/health", get(health))
         .route("/", get(index_route))
+        .fallback(not_found)
+        .method_not_allowed_fallback(method_not_allowed)
         .layer(
             ServiceBuilder::new()
                 .layer(middleware::from_fn(with_request_id))
@@ -71,6 +86,14 @@ async fn with_request_id(request: Request, next: Next) -> Response {
     response
 }
 
+async fn not_found() -> ApiError {
+    ApiError::NotFound
+}
+
+async fn method_not_allowed() -> ApiError {
+    ApiError::MethodNotAllowed
+}
+
 async fn index_route() -> &'static str {
     "Welcome to FluxPay!"
 }
@@ -92,6 +115,61 @@ mod test {
     use tower::ServiceExt;
 
     #[tokio::test]
+    async fn unsupported_auth_method_returns_json_and_allow_header() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/fluxpay")
+            .unwrap();
+        let response = build_routes(Vec::new())
+            .with_state(Arc::new(AppState::new(&pool, "local", Vec::new())))
+            .oneshot(
+                Request::get("/api/v1/auth/logout")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(response.headers()[header::ALLOW], "POST");
+        let request_id = response.headers()["x-request-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["success"], false);
+        assert_eq!(body["error"]["code"], "METHOD_NOT_ALLOWED");
+        assert_eq!(body["error"]["request_id"], request_id);
+    }
+
+    #[tokio::test]
+    async fn unknown_auth_route_returns_json_not_found() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/fluxpay")
+            .unwrap();
+        let response = build_routes(Vec::new())
+            .with_state(Arc::new(AppState::new(&pool, "local", Vec::new())))
+            .oneshot(
+                Request::get("/api/v1/auth/missing")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let request_id = response.headers()["x-request-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["success"], false);
+        assert_eq!(body["error"]["code"], "NOT_FOUND");
+        assert_eq!(body["error"]["request_id"], request_id);
+    }
+
+    #[tokio::test]
     async fn health_returns_ok_json() {
         let request = Request::builder()
             .method("GET")
@@ -103,7 +181,7 @@ mod test {
             .connect_lazy("postgres://localhost/fluxpay")
             .unwrap();
         let response = build_routes(Vec::new())
-            .with_state(Arc::new(AppState::new(&pool)))
+            .with_state(Arc::new(AppState::new(&pool, "local", Vec::new())))
             .oneshot(request)
             .await
             .unwrap();
@@ -129,7 +207,7 @@ mod test {
             .body(Body::from("{}"))
             .unwrap();
         let response = build_routes(Vec::new())
-            .with_state(Arc::new(AppState::new(&pool)))
+            .with_state(Arc::new(AppState::new(&pool, "local", Vec::new())))
             .oneshot(request)
             .await
             .unwrap();
@@ -152,7 +230,7 @@ mod test {
             .connect_lazy("postgres://localhost/fluxpay")
             .unwrap();
         let app = build_routes(vec![allowed_origin.parse().unwrap()])
-            .with_state::<()>(Arc::new(AppState::new(&pool)));
+            .with_state::<()>(Arc::new(AppState::new(&pool, "local", Vec::new())));
 
         for (origin, expected) in [
             (allowed_origin, Some(allowed_origin)),

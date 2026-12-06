@@ -1,23 +1,43 @@
 use std::sync::Arc;
 
+use axum::http::HeaderValue;
 use fluxpay_core::application::usecase::user_uc::UserUsecase;
 use fluxpay_infra::{
-    repositories::pg_user_repo::PgUserRepository, security::password_hashing::Argon2PasswordHasher,
+    repositories::{
+        pg_merchant_repo::PgMerchantRepository, pg_session_repo::PgSessionRepository,
+        pg_user_repo::PgUserRepository,
+    },
+    security::{password_hashing::Argon2PasswordHasher, session::Sha256SessionTokenizer},
 };
 use sqlx::PgPool;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub app_env: String,
+    pub trusted_origins: Vec<HeaderValue>,
     pub user_uc: Arc<UserUsecase>,
 }
 
 impl AppState {
-    pub fn new(db_pool: &PgPool) -> Self {
+    pub fn new(db_pool: &PgPool, app_env: &str, trusted_origins: Vec<HeaderValue>) -> Self {
         let password_hasher = Arc::new(Argon2PasswordHasher {});
+        let session_tokenizer = Arc::new(Sha256SessionTokenizer {});
         let user_repo = Arc::new(PgUserRepository::new(db_pool));
+        let session_repo = Arc::new(PgSessionRepository::new(db_pool));
+        let merchant_repo = Arc::new(PgMerchantRepository::new(db_pool));
 
-        let user_uc = Arc::new(UserUsecase::new(user_repo, password_hasher));
+        let user_uc = Arc::new(UserUsecase::new(
+            user_repo,
+            session_repo,
+            merchant_repo,
+            password_hasher,
+            session_tokenizer,
+        ));
 
-        Self { user_uc }
+        Self {
+            app_env: app_env.to_owned(),
+            trusted_origins,
+            user_uc,
+        }
     }
 }

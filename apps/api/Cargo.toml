@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 tokio.workspace = true
 axum.workspace = true
+axum-extra.workspace = true
 anyhow.workspace = true
 envconfig.workspace = true
 dotenvy.workspace = true

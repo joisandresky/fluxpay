@@ -1,6 +1,8 @@
 use fluxpay_core::application::errors::CoreRepositoryError;
 
 pub mod pg_user_repo;
+pub mod pg_session_repo;
+pub mod pg_merchant_repo;
 
 pub fn map_sqlx_error(
     error: sqlx::Error,

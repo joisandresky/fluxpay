@@ -23,6 +23,15 @@ pub enum ApiError {
     #[error("Internal Server Error")]
     InternalError,
 
+    #[error("CSRF origin denied")]
+    CsrfOriginDenied,
+
+    #[error("route not found")]
+    NotFound,
+
+    #[error("method not allowed")]
+    MethodNotAllowed,
+
     #[error("Service Unavailable")]
     Unavailable,
 
@@ -63,6 +72,21 @@ impl IntoResponse for ApiError {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "SERVICE_UNAVAILABLE",
                 "Service is currently unavailable".to_owned(),
+            ),
+            Self::CsrfOriginDenied => (
+                StatusCode::FORBIDDEN,
+                "CSRF_ORIGIN_DENIED",
+                "CSRF origin denied".to_owned(),
+            ),
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "Route not found".to_owned(),
+            ),
+            Self::MethodNotAllowed => (
+                StatusCode::METHOD_NOT_ALLOWED,
+                "METHOD_NOT_ALLOWED",
+                "Method not allowed".to_owned(),
             ),
             Self::RequestTimeout => (
                 StatusCode::REQUEST_TIMEOUT,
@@ -123,6 +147,8 @@ impl From<CoreUsecaseError> for ApiError {
                 Self::Unavailable
             }
             CoreUsecaseError::ValidationErrors(err) => Self::ValidationErrors(err),
+            CoreUsecaseError::InvalidCredentials => Self::Unauthorized,
+            CoreUsecaseError::InvalidSession => Self::Unauthorized,
             _ => Self::InternalError,
         }
     }
