@@ -1,6 +1,6 @@
 use fluxpay_core::{
     application::{errors::CoreRepositoryError, ports::merchant_repo::MerchantRepository},
-    domain::merchant::MerchantInfo,
+    domain::merchant::{Merchant, MerchantInfo},
 };
 use sqlx::PgPool;
 
@@ -36,5 +36,49 @@ impl MerchantRepository for PgMerchantRepository {
         .fetch_all(&self.pool)
         .await
         .map_err(|e| super::map_sqlx_error(e, None))
+    }
+
+    async fn create_with_owner(
+        &self,
+        user_id: &str,
+        merchant: Merchant,
+    ) -> Result<Merchant, CoreRepositoryError> {
+        let mut tx = self.pool.begin().await.map_err(|e| super::map_sqlx_error(e, None))?;
+
+        let merchant = sqlx::query_as!(
+            Merchant,
+            r#"
+            INSERT INTO merchants (id, name, email, address, phone_number, website)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            RETURNING id, name, email, address, phone_number, website, created_at, updated_at, deleted_at
+            "#,
+            merchant.id,
+            merchant.name,
+            merchant.email,
+            merchant.address,
+            merchant.phone_number,
+            merchant.website
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| super::map_sqlx_error(e, Some("merchants_email_key")))?;
+
+        sqlx::query!(
+            r#"
+            INSERT INTO merchant_memberships (user_id, merchant_id, role)
+            VALUES ($1, $2, 'owner')
+            "#,
+            user_id,
+            merchant.id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| super::map_sqlx_error(e, None))?;
+
+        tx.commit()
+            .await
+            .map_err(|e| super::map_sqlx_error(e, None))?;
+
+        Ok(merchant)
     }
 }

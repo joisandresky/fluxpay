@@ -30,6 +30,9 @@ pub enum CoreUsecaseError {
     #[error("email already registered")]
     EmailAlreadyRegistered,
 
+    #[error("merchant email already exists")]
+    MerchantEmailAlreadyExists,
+
     #[error("invalid email")]
     InvalidEmail,
 

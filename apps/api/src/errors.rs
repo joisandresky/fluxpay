@@ -17,6 +17,9 @@ pub enum ApiError {
     #[error("email already registered")]
     EmailAlreadyRegistered,
 
+    #[error("merchant email already exists")]
+    MerchantEmailAlreadyExists,
+
     #[error("data is already exists")]
     DataAlreadyExists,
 
@@ -93,6 +96,11 @@ impl IntoResponse for ApiError {
                 "REQUEST_TIMEOUT",
                 "Request timed out".to_owned(),
             ),
+            Self::MerchantEmailAlreadyExists => (
+                StatusCode::CONFLICT,
+                "MERCHANT_EMAIL_ALREADY_EXISTS",
+                "Merchant email already exists".to_owned(),
+            ),
             Self::ValidationErrors(err) => {
                 let msg = err
                     .field_errors()
@@ -149,6 +157,7 @@ impl From<CoreUsecaseError> for ApiError {
             CoreUsecaseError::ValidationErrors(err) => Self::ValidationErrors(err),
             CoreUsecaseError::InvalidCredentials => Self::Unauthorized,
             CoreUsecaseError::InvalidSession => Self::Unauthorized,
+            CoreUsecaseError::MerchantEmailAlreadyExists => Self::MerchantEmailAlreadyExists,
             _ => Self::InternalError,
         }
     }

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::http::HeaderValue;
-use fluxpay_core::application::usecase::user_uc::UserUsecase;
+use fluxpay_core::application::usecase::{merchant_uc::MerchantUsecase, user_uc::UserUsecase};
 use fluxpay_infra::{
     repositories::{
         pg_merchant_repo::PgMerchantRepository, pg_session_repo::PgSessionRepository,
@@ -16,6 +16,7 @@ pub struct AppState {
     pub app_env: String,
     pub trusted_origins: Vec<HeaderValue>,
     pub user_uc: Arc<UserUsecase>,
+    pub merchant_uc: Arc<MerchantUsecase>,
 }
 
 impl AppState {
@@ -29,15 +30,17 @@ impl AppState {
         let user_uc = Arc::new(UserUsecase::new(
             user_repo,
             session_repo,
-            merchant_repo,
+            merchant_repo.clone(),
             password_hasher,
             session_tokenizer,
         ));
+        let merchant_uc = Arc::new(MerchantUsecase::new(merchant_repo));
 
         Self {
             app_env: app_env.to_owned(),
             trusted_origins,
             user_uc,
+            merchant_uc,
         }
     }
 }

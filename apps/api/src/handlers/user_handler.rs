@@ -16,7 +16,7 @@ use fluxpay_core::{
 
 use crate::{
     errors::ApiError,
-    extractors::{auth::AuthenticatedSession, request::ReqJson},
+    extractors::{auth::AuthenticatedSession, request::ReqJson, trusted_origin::TrustedOrigin},
     state::AppState,
     utils::response::SuccessResponse,
 };
@@ -74,14 +74,9 @@ async fn me(
 
 async fn logout_user(
     AuthenticatedSession { session_id, .. }: AuthenticatedSession,
+    _: TrustedOrigin,
     State(app_state): State<Arc<AppState>>,
-    request_headers: HeaderMap,
 ) -> Result<(HeaderMap, StatusCode), ApiError> {
-    if !request_headers.get(axum::http::header::ORIGIN)
-        .is_some_and(|origin| app_state.trusted_origins.iter().any(|trusted| trusted == origin)){
-            return Err(ApiError::CsrfOriginDenied);
-    }
-
     app_state.user_uc.revoke_session(&session_id).await?;
 
     let cookie = format!(
