@@ -30,7 +30,13 @@ pub enum ApiError {
     CsrfOriginDenied,
 
     #[error("route not found")]
+    RouteNotFound,
+
+    #[error("data not found")]
     NotFound,
+
+    #[error("insufficient permissions")]
+    Forbidden,
 
     #[error("method not allowed")]
     MethodNotAllowed,
@@ -41,65 +47,76 @@ pub enum ApiError {
     #[error("request timed out")]
     RequestTimeout,
 
+    #[error("user not found")]
+    UserNotFound,
+
+    #[error("owner membership required")]
+    OwnerMembershipRequired,
+
+    #[error("user already have membership")]
+    UserAlreadyHasMembership,
+
+    #[error("owner membership cannot be removed")]
+    OwnerMembershipProtected,
+
     #[error(transparent)]
     ValidationErrors(#[from] ValidationErrors),
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> axum::response::Response {
-        let (status, code, message): (StatusCode, &'static str, String) = match self {
-            Self::Json(err) => (
+        let (status, code, message) = match self {
+            Self::Json(err) => error_parts(
                 match err {
                     JsonRejection::JsonDataError(_) => StatusCode::BAD_REQUEST,
                     other => other.status(),
                 },
                 "INVALID_JSON_REQUEST",
-                "Could not read the request as JSON".to_owned(),
+                "Could not read the request as JSON",
             ),
-            Self::Unauthorized => (
+            Self::Unauthorized => error_parts(
                 StatusCode::UNAUTHORIZED,
                 "UNAUTHORIZED",
-                "you are not authorized please login!".to_owned(),
+                "you are not authorized please login!",
             ),
-            Self::EmailAlreadyRegistered => (
-                StatusCode::CONFLICT,
+            Self::EmailAlreadyRegistered => conflict(
                 "EMAIL_ALREADY_REGISTERED",
-                "Email already registered please use another one".to_owned(),
+                "Email already registered please use another one",
             ),
-            Self::DataAlreadyExists => (
-                StatusCode::CONFLICT,
-                "DATA_ALREADY_EXISTS",
-                "Data is already exists".to_owned(),
+            Self::DataAlreadyExists => conflict("DATA_ALREADY_EXISTS", "Data is already exists"),
+            Self::UserAlreadyHasMembership => {
+                conflict("MEMBER_ALREADY_EXISTS", "User is already a merchant member")
+            }
+            Self::OwnerMembershipProtected => conflict(
+                "OWNER_MEMBERSHIP_PROTECTED",
+                "Owner membership cannot be removed",
             ),
-            Self::Unavailable => (
+            Self::Unavailable => error_parts(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "SERVICE_UNAVAILABLE",
-                "Service is currently unavailable".to_owned(),
+                "Service is currently unavailable",
             ),
-            Self::CsrfOriginDenied => (
-                StatusCode::FORBIDDEN,
-                "CSRF_ORIGIN_DENIED",
-                "CSRF origin denied".to_owned(),
-            ),
-            Self::NotFound => (
-                StatusCode::NOT_FOUND,
-                "NOT_FOUND",
-                "Route not found".to_owned(),
-            ),
-            Self::MethodNotAllowed => (
+            Self::CsrfOriginDenied => forbidden("CSRF_ORIGIN_DENIED", "CSRF origin denied"),
+            Self::Forbidden => forbidden("FORBIDDEN", "Insufficient permissions"),
+            Self::OwnerMembershipRequired => {
+                forbidden("OWNER_MEMBERSHIP_REQUIRED", "only owner can do this :)")
+            }
+            Self::RouteNotFound => not_found("Route not found"),
+            Self::NotFound => not_found("Data not found"),
+            Self::UserNotFound => not_found("User not found"),
+            Self::MethodNotAllowed => error_parts(
                 StatusCode::METHOD_NOT_ALLOWED,
                 "METHOD_NOT_ALLOWED",
-                "Method not allowed".to_owned(),
+                "Method not allowed",
             ),
-            Self::RequestTimeout => (
+            Self::RequestTimeout => error_parts(
                 StatusCode::REQUEST_TIMEOUT,
                 "REQUEST_TIMEOUT",
-                "Request timed out".to_owned(),
+                "Request timed out",
             ),
-            Self::MerchantEmailAlreadyExists => (
-                StatusCode::CONFLICT,
+            Self::MerchantEmailAlreadyExists => conflict(
                 "MERCHANT_EMAIL_ALREADY_EXISTS",
-                "Merchant email already exists".to_owned(),
+                "Merchant email already exists",
             ),
             Self::ValidationErrors(err) => {
                 let msg = err
@@ -121,7 +138,7 @@ impl IntoResponse for ApiError {
                     .collect::<Vec<String>>()
                     .join(", ");
 
-                (StatusCode::BAD_REQUEST, "VALIDATION_ERROR", msg)
+                error_parts(StatusCode::BAD_REQUEST, "VALIDATION_ERROR", msg)
             }
             err => internal_error(err),
         };
@@ -155,20 +172,47 @@ impl From<CoreUsecaseError> for ApiError {
                 Self::Unavailable
             }
             CoreUsecaseError::ValidationErrors(err) => Self::ValidationErrors(err),
-            CoreUsecaseError::InvalidCredentials => Self::Unauthorized,
-            CoreUsecaseError::InvalidSession => Self::Unauthorized,
+            CoreUsecaseError::InvalidCredentials | CoreUsecaseError::InvalidSession => {
+                Self::Unauthorized
+            }
             CoreUsecaseError::MerchantEmailAlreadyExists => Self::MerchantEmailAlreadyExists,
+            CoreUsecaseError::NotFound => Self::NotFound,
+            CoreUsecaseError::UserNotFound => Self::UserNotFound,
+            CoreUsecaseError::Forbidden => Self::Forbidden,
+            CoreUsecaseError::UserAlreadyHasMembership => Self::UserAlreadyHasMembership,
+            CoreUsecaseError::OwnerMembershipProtected => Self::OwnerMembershipProtected,
+            CoreUsecaseError::OwnerMembershipRequired => Self::OwnerMembershipRequired,
             _ => Self::InternalError,
         }
     }
 }
 
+fn error_parts(
+    status: StatusCode,
+    code: &'static str,
+    message: impl Into<String>,
+) -> (StatusCode, &'static str, String) {
+    (status, code, message.into())
+}
+
+fn not_found(message: &str) -> (StatusCode, &'static str, String) {
+    error_parts(StatusCode::NOT_FOUND, "NOT_FOUND", message)
+}
+
+fn conflict(code: &'static str, message: &str) -> (StatusCode, &'static str, String) {
+    error_parts(StatusCode::CONFLICT, code, message)
+}
+
+fn forbidden(code: &'static str, message: &str) -> (StatusCode, &'static str, String) {
+    error_parts(StatusCode::FORBIDDEN, code, message)
+}
+
 fn internal_error(error: impl Error) -> (StatusCode, &'static str, String) {
     tracing::error!(error = ?error, "Request failed");
 
-    (
+    error_parts(
         StatusCode::INTERNAL_SERVER_ERROR,
         "INTERNAL_SERVER_ERROR",
-        "Internal server error".to_owned(),
+        "Internal server error",
     )
 }

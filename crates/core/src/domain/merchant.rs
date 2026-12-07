@@ -1,6 +1,27 @@
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MerchantRole {
+    Owner,
+    Viewer,
+}
+
+impl MerchantRole {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Viewer => "viewer"
+        }
+    }
+}
+
+impl std::fmt::Display for MerchantRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Merchant {
     pub id: String,
@@ -82,4 +103,10 @@ pub struct MerchantMember {
     pub user_id: String,
     pub email: String,
     pub role: String,
+}
+
+#[derive(Clone, Validate, Deserialize)]
+pub struct AddMember {
+    #[validate(email(message = "Invalid email format"))]
+    pub email: String
 }

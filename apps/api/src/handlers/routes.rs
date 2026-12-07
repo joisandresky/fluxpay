@@ -88,7 +88,7 @@ async fn with_request_id(request: Request, next: Next) -> Response {
 }
 
 async fn not_found() -> ApiError {
-    ApiError::NotFound
+    ApiError::RouteNotFound
 }
 
 async fn method_not_allowed() -> ApiError {
@@ -167,6 +167,7 @@ mod test {
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["success"], false);
         assert_eq!(body["error"]["code"], "NOT_FOUND");
+        assert_eq!(body["error"]["message"], "Route not found");
         assert_eq!(body["error"]["request_id"], request_id);
     }
 

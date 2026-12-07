@@ -1,7 +1,9 @@
 use thiserror::Error;
 use validator::ValidationErrors;
 
-use crate::application::ports::{password_hasher::PasswordHashingError, session_tokenizer::SessionTokenGenerationError};
+use crate::application::ports::{
+    password_hasher::PasswordHashingError, session_tokenizer::SessionTokenGenerationError,
+};
 
 #[derive(Debug, Error)]
 pub enum CoreRepositoryError {
@@ -41,4 +43,22 @@ pub enum CoreUsecaseError {
 
     #[error("invalid session")]
     InvalidSession,
+
+    #[error("data not found")]
+    NotFound,
+
+    #[error("user not found")]
+    UserNotFound,
+
+    #[error("insufficient permissions")]
+    Forbidden,
+
+    #[error("owner membership required")]
+    OwnerMembershipRequired,
+
+    #[error("user already have membership")]
+    UserAlreadyHasMembership,
+
+    #[error("owner membership cannot be removed")]
+    OwnerMembershipProtected,
 }

@@ -28,13 +28,13 @@ impl AppState {
         let merchant_repo = Arc::new(PgMerchantRepository::new(db_pool));
 
         let user_uc = Arc::new(UserUsecase::new(
-            user_repo,
+            user_repo.clone(),
             session_repo,
             merchant_repo.clone(),
             password_hasher,
             session_tokenizer,
         ));
-        let merchant_uc = Arc::new(MerchantUsecase::new(merchant_repo));
+        let merchant_uc = Arc::new(MerchantUsecase::new(merchant_repo, user_repo));
 
         Self {
             app_env: app_env.to_owned(),
