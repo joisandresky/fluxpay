@@ -8,6 +8,12 @@ use crate::handlers::routes::REQUEST_ID;
 
 #[derive(Debug, Error)]
 pub enum ApiError {
+    #[error("merchant_id is required")]
+    InvalidMerchantQuery,
+
+    #[error("invalid API key scopes")]
+    InvalidApiKeyScopes,
+
     #[error(transparent)]
     Json(#[from] JsonRejection),
 
@@ -66,6 +72,16 @@ pub enum ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> axum::response::Response {
         let (status, code, message) = match self {
+            Self::InvalidMerchantQuery => error_parts(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "A merchant_id query parameter is required",
+            ),
+            Self::InvalidApiKeyScopes => error_parts(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "Provide a nonempty list of distinct, supported API key scopes",
+            ),
             Self::Json(err) => error_parts(
                 match err {
                     JsonRejection::JsonDataError(_) => StatusCode::BAD_REQUEST,
@@ -161,6 +177,7 @@ impl IntoResponse for ApiError {
 impl From<CoreUsecaseError> for ApiError {
     fn from(value: CoreUsecaseError) -> Self {
         match value {
+            CoreUsecaseError::InvalidApiKeyScopes => Self::InvalidApiKeyScopes,
             CoreUsecaseError::EmailAlreadyRegistered => Self::EmailAlreadyRegistered,
             CoreUsecaseError::RepositoryError(CoreRepositoryError::Conflict) => {
                 Self::DataAlreadyExists

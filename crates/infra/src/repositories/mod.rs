@@ -26,3 +26,4 @@ pub fn map_sqlx_error(
         _ => CoreRepositoryError::Unexpected,
     }
 }
+pub mod pg_api_key_repo;

@@ -17,6 +17,9 @@ pub enum CoreRepositoryError {
 
 #[derive(Debug, Error)]
 pub enum CoreUsecaseError {
+    #[error("invalid API key scopes")]
+    InvalidApiKeyScopes,
+
     #[error(transparent)]
     RepositoryError(#[from] CoreRepositoryError),
 

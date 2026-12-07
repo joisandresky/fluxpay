@@ -18,7 +18,11 @@ use ulid::Ulid;
 
 use crate::{
     errors::ApiError,
-    handlers::{merchant_handler::build_merchant_routes, user_handler::{build_me_routes, build_user_routes}},
+    handlers::{
+        api_key_handler::build_api_key_routes,
+        merchant_handler::build_merchant_routes,
+        user_handler::{build_me_routes, build_user_routes},
+    },
     state::AppState,
 };
 
@@ -42,6 +46,7 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
         .expose_headers([HeaderName::from_static("x-request-id")]);
 
     Router::new()
+        .nest("/api/v1/api-keys", build_api_key_routes())
         .nest("/api/v1/merchants", build_merchant_routes())
         .nest("/api/v1/auth", build_user_routes())
         .nest("/api/v1/me", build_me_routes())

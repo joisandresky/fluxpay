@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use validator::Validate;
 
+use super::merchant_access::require_merchant_owner;
+
 use crate::{
     application::{
         errors::{CoreRepositoryError, CoreUsecaseError},
@@ -43,7 +45,7 @@ impl MerchantUsecase {
         merchant_id: &str,
         user_id: &str,
     ) -> Result<Vec<MerchantMember>, CoreUsecaseError> {
-        self.require_merchant_owner(merchant_id, user_id).await?;
+        require_merchant_owner(self.merchant_repo.as_ref(), merchant_id, user_id).await?;
 
         let members = self
             .merchant_repo
@@ -51,22 +53,6 @@ impl MerchantUsecase {
             .await?;
 
         Ok(members)
-    }
-
-    async fn require_merchant_owner(
-        &self,
-        merchant_id: &str,
-        user_id: &str,
-    ) -> Result<(), CoreUsecaseError> {
-        match self
-            .merchant_repo
-            .get_member_role(merchant_id, user_id)
-            .await?
-        {
-            Some(MerchantRole::Owner) => Ok(()),
-            Some(MerchantRole::Viewer) => Err(CoreUsecaseError::OwnerMembershipRequired),
-            None => Err(CoreUsecaseError::NotFound),
-        }
     }
 
     pub async fn get_merchant_by_id(
@@ -109,7 +95,7 @@ impl MerchantUsecase {
         merchant_id: &str,
         req: AddMember,
     ) -> Result<MerchantMember, CoreUsecaseError> {
-        self.require_merchant_owner(merchant_id, user_id).await?;
+        require_merchant_owner(self.merchant_repo.as_ref(), merchant_id, user_id).await?;
 
         let mut req = req;
         req.email = req.email.trim().to_lowercase();
@@ -147,7 +133,7 @@ impl MerchantUsecase {
         merchant_id: &str,
         member_user_id: &str,
     ) -> Result<(), CoreUsecaseError> {
-        self.require_merchant_owner(merchant_id, user_id).await?;
+        require_merchant_owner(self.merchant_repo.as_ref(), merchant_id, user_id).await?;
 
         if user_id == member_user_id {
             return Err(CoreUsecaseError::OwnerMembershipProtected);

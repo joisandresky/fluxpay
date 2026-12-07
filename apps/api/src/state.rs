@@ -1,11 +1,13 @@
 use std::sync::Arc;
 
 use axum::http::HeaderValue;
-use fluxpay_core::application::usecase::{merchant_uc::MerchantUsecase, user_uc::UserUsecase};
+use fluxpay_core::application::usecase::{
+    api_key_uc::ApiKeyUsecase, merchant_uc::MerchantUsecase, user_uc::UserUsecase,
+};
 use fluxpay_infra::{
     repositories::{
-        pg_merchant_repo::PgMerchantRepository, pg_session_repo::PgSessionRepository,
-        pg_user_repo::PgUserRepository,
+        pg_api_key_repo::PgApiKeyRepository, pg_merchant_repo::PgMerchantRepository,
+        pg_session_repo::PgSessionRepository, pg_user_repo::PgUserRepository,
     },
     security::{password_hashing::Argon2PasswordHasher, session::Sha256SessionTokenizer},
 };
@@ -17,6 +19,7 @@ pub struct AppState {
     pub trusted_origins: Vec<HeaderValue>,
     pub user_uc: Arc<UserUsecase>,
     pub merchant_uc: Arc<MerchantUsecase>,
+    pub api_key_uc: Arc<ApiKeyUsecase>,
 }
 
 impl AppState {
@@ -32,6 +35,11 @@ impl AppState {
             session_repo,
             merchant_repo.clone(),
             password_hasher,
+            session_tokenizer.clone(),
+        ));
+        let api_key_uc = Arc::new(ApiKeyUsecase::new(
+            Arc::new(PgApiKeyRepository::new(db_pool.clone())),
+            merchant_repo.clone(),
             session_tokenizer,
         ));
         let merchant_uc = Arc::new(MerchantUsecase::new(merchant_repo, user_repo));
@@ -41,6 +49,7 @@ impl AppState {
             trusted_origins,
             user_uc,
             merchant_uc,
+            api_key_uc,
         }
     }
 }
