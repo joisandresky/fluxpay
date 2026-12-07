@@ -8,6 +8,12 @@ use crate::handlers::routes::REQUEST_ID;
 
 #[derive(Debug, Error)]
 pub enum ApiError {
+    #[error("invalid Idempotency-Key header")]
+    InvalidIdempotencyKey,
+
+    #[error("payment order already exists")]
+    PaymentOrderAlreadyExists,
+
     #[error("merchant_id is required")]
     InvalidMerchantQuery,
 
@@ -72,6 +78,15 @@ pub enum ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> axum::response::Response {
         let (status, code, message) = match self {
+            Self::InvalidIdempotencyKey => error_parts(
+                StatusCode::BAD_REQUEST,
+                "INVALID_IDEMPOTENCY_KEY",
+                "Provide one nonempty Idempotency-Key of at most 255 characters",
+            ),
+            Self::PaymentOrderAlreadyExists => conflict(
+                "ORDER_ALREADY_EXISTS",
+                "A payment intent already exists for this order",
+            ),
             Self::InvalidMerchantQuery => error_parts(
                 StatusCode::BAD_REQUEST,
                 "VALIDATION_ERROR",
@@ -177,6 +192,7 @@ impl IntoResponse for ApiError {
 impl From<CoreUsecaseError> for ApiError {
     fn from(value: CoreUsecaseError) -> Self {
         match value {
+            CoreUsecaseError::PaymentOrderAlreadyExists => Self::PaymentOrderAlreadyExists,
             CoreUsecaseError::InvalidApiKeyScopes => Self::InvalidApiKeyScopes,
             CoreUsecaseError::EmailAlreadyRegistered => Self::EmailAlreadyRegistered,
             CoreUsecaseError::RepositoryError(CoreRepositoryError::Conflict) => {

@@ -18,9 +18,27 @@ pub struct ApiConfig {
 
     #[envconfig(from = "CORS_ALLOWED_ORIGINS", default = "")]
     cors_allowed_origins: String,
+
+    #[envconfig(from = "CHECKOUT_BASE_URL", default = "http://localhost:3000")]
+    checkout_base_url: String,
 }
 
 impl ApiConfig {
+    pub fn checkout_base_url(&self) -> anyhow::Result<&str> {
+        let base = self.checkout_base_url.trim().trim_end_matches('/');
+        let uri: Uri = base.parse().context("invalid CHECKOUT_BASE_URL")?;
+        ensure!(
+            matches!(uri.scheme_str(), Some("http" | "https"))
+                && uri
+                    .authority()
+                    .is_some_and(|authority| !authority.as_str().contains('@'))
+                && uri.query().is_none()
+                && !base.contains('#'),
+            "CHECKOUT_BASE_URL requires an HTTP(S) URL without credentials, query or fragment"
+        );
+        Ok(base)
+    }
+
     pub fn cors_origins(&self) -> anyhow::Result<Vec<HeaderValue>> {
         self.cors_allowed_origins
             .split(',')

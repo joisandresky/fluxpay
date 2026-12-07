@@ -1,0 +1,196 @@
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, StatusCode, header},
+};
+use fluxpay_api::{handlers::routes::build_routes, state::AppState};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+async fn create_payment(
+    app: &Router,
+    token: Option<&str>,
+    idempotency_key: Option<&str>,
+    payload: &Value,
+) -> (StatusCode, Value) {
+    let mut request =
+        Request::post("/api/v1/payments").header(header::CONTENT_TYPE, "application/json");
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if let Some(key) = idempotency_key {
+        request = request.header("Idempotency-Key", key);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::from(payload.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    if status == StatusCode::CREATED {
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+    let body = to_bytes(response.into_body(), 16_384).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
+    let owner = ulid::Ulid::generate().to_string();
+    let merchant = ulid::Ulid::generate().to_string();
+    let other_merchant = ulid::Ulid::generate().to_string();
+    sqlx::query(
+        "INSERT INTO users (id, email, password_hash) VALUES ($1, 'owner@example.test', 'fixture')",
+    )
+    .bind(&owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO merchants (id, name, email) VALUES ($1, 'Owner Shop', 'shop@example.test'), ($2, 'Other Shop', 'other@example.test')")
+        .bind(&merchant).bind(&other_merchant).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO merchant_memberships (merchant_id, user_id, role) VALUES ($1, $2, 'owner'), ($3, $2, 'owner')")
+        .bind(&merchant).bind(&owner).bind(&other_merchant).execute(&pool).await.unwrap();
+
+    let state = Arc::new(AppState::new(
+        &pool,
+        "local",
+        Vec::new(),
+        "https://checkout.example.test",
+    ));
+    let app = build_routes(Vec::new()).with_state(state.clone());
+    let (_, read_token) = state
+        .api_key_uc
+        .create(&merchant, &owner, vec!["payments:read".into()])
+        .await
+        .unwrap();
+    let (write_key, write_token) = state
+        .api_key_uc
+        .create(&merchant, &owner, vec!["payments:write".into()])
+        .await
+        .unwrap();
+    let (_, other_token) = state
+        .api_key_uc
+        .create(&other_merchant, &owner, vec!["payments:write".into()])
+        .await
+        .unwrap();
+    let payload = json!({
+        "order_ref": " order_001 ",
+        "amount": 150000,
+        "currency": "IDR",
+        "capture_mode": "AUTOMATIC",
+        "merchant_id": other_merchant,
+    });
+
+    for (token, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some("invalid"), StatusCode::UNAUTHORIZED),
+        (Some(read_token.as_str()), StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(
+            create_payment(&app, token, Some("create-1"), &payload)
+                .await
+                .0,
+            expected
+        );
+    }
+    assert_eq!(
+        create_payment(&app, Some(&write_token), None, &payload)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    for (field, value) in [
+        ("amount", json!(0)),
+        ("amount", json!(1_000_000_001)),
+        ("amount", json!(1.5)),
+        ("currency", json!("USD")),
+        ("order_ref", json!("   ")),
+        ("capture_mode", json!("INVALID")),
+    ] {
+        let mut invalid = payload.clone();
+        invalid[field] = value;
+        assert_eq!(
+            create_payment(&app, Some(&write_token), Some("invalid"), &invalid)
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM payment_intents")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    let (status, body) = create_payment(&app, Some(&write_token), Some("create-1"), &payload).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let payment = &body["data"];
+    assert_eq!(payment["status"], "REQUIRES_PAYMENT");
+    assert_eq!(payment["order_ref"], "order_001");
+    assert_eq!(payment["version"], 1);
+    let id = payment["id"].as_str().unwrap();
+    assert!(id.parse::<ulid::Ulid>().is_ok());
+    let token = payment["checkout_url"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("https://checkout.example.test/checkout/")
+        .unwrap();
+    let stored: (String, i64, String, bool) = sqlx::query_as(
+        "SELECT p.merchant_id, p.amount, c.token_hash, p.expires_at = c.expires_at
+         FROM payment_intents p JOIN checkout_sessions c ON c.payment_intent_id = p.id WHERE p.id = $1",
+    ).bind(id).fetch_one(&pool).await.unwrap();
+    assert_eq!(stored.0, merchant);
+    assert_eq!(stored.1, 150000);
+    use fluxpay_core::application::ports::session_tokenizer::SessionTokenizer;
+    assert_eq!(
+        stored.2,
+        fluxpay_infra::security::session::Sha256SessionTokenizer.hash(token)
+    );
+    assert_ne!(stored.2, token);
+    assert!(stored.3);
+
+    let (status, duplicate) =
+        create_payment(&app, Some(&write_token), Some("different"), &payload).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(duplicate["error"]["code"], "ORDER_ALREADY_EXISTS");
+    assert_eq!(
+        create_payment(&app, Some(&other_token), Some("create-1"), &payload)
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+
+    sqlx::query("ALTER TABLE checkout_sessions ADD CHECK (FALSE) NOT VALID")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut rollback = payload.clone();
+    rollback["order_ref"] = json!("rollback");
+    assert_eq!(
+        create_payment(&app, Some(&write_token), Some("rollback"), &rollback)
+            .await
+            .0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM payment_intents WHERE order_ref = 'rollback'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+
+    state
+        .api_key_uc
+        .revoke(&merchant, &owner, &write_key.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        create_payment(&app, Some(&write_token), Some("revoked"), &rollback)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}

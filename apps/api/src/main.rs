@@ -11,6 +11,7 @@ async fn main() -> anyhow::Result<()> {
 
     let api_config = ApiConfig::init_from_env().context("failed to load config")?;
     let cors_origins = api_config.cors_origins()?;
+    let checkout_base_url = api_config.checkout_base_url()?;
 
     fluxpay_telemetry::tracer::init(&api_config.app_env, &api_config.log_format)?;
 
@@ -24,8 +25,12 @@ async fn main() -> anyhow::Result<()> {
     let address = format!("127.0.0.1:{}", api_config.app_port);
     let listener = TcpListener::bind(&address).await?;
 
-    let app = build_routes(cors_origins.clone())
-        .with_state(Arc::new(AppState::new(&db_pool, &api_config.app_env, cors_origins)));
+    let app = build_routes(cors_origins.clone()).with_state(Arc::new(AppState::new(
+        &db_pool,
+        &api_config.app_env,
+        cors_origins,
+        checkout_base_url,
+    )));
 
     tracing::info!("API is running at port {}", api_config.app_port);
 

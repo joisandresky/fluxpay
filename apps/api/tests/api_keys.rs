@@ -85,7 +85,12 @@ async fn create_merchant(app: &Router, cookie: &str, email: &str) -> String {
 #[sqlx::test(migrations = "../../migrations")]
 async fn keys_are_scoped_to_the_merchant_and_revocable(pool: PgPool) {
     let origins = vec![ORIGIN.parse().unwrap()];
-    let state = Arc::new(AppState::new(&pool, "local", origins.clone()));
+    let state = Arc::new(AppState::new(
+        &pool,
+        "local",
+        origins.clone(),
+        "http://localhost:3000",
+    ));
     let app = build_routes(origins).with_state(state.clone());
     let (_, owner) = create_account(&app, "owner@example.test").await;
     let (viewer_id, viewer) = create_account(&app, "viewer@example.test").await;

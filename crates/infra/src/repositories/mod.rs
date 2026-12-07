@@ -27,3 +27,4 @@ pub fn map_sqlx_error(
     }
 }
 pub mod pg_api_key_repo;
+pub mod pg_payment_repo;

@@ -21,6 +21,7 @@ use crate::{
     handlers::{
         api_key_handler::build_api_key_routes,
         merchant_handler::build_merchant_routes,
+        payment_handler::build_payment_routes,
         user_handler::{build_me_routes, build_user_routes},
     },
     state::AppState,
@@ -41,11 +42,16 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::AUTHORIZATION,
+            HeaderName::from_static("idempotency-key"),
+        ])
         .allow_credentials(true)
         .expose_headers([HeaderName::from_static("x-request-id")]);
 
     Router::new()
+        .nest("/api/v1/payments", build_payment_routes())
         .nest("/api/v1/api-keys", build_api_key_routes())
         .nest("/api/v1/merchants", build_merchant_routes())
         .nest("/api/v1/auth", build_user_routes())
@@ -126,7 +132,12 @@ mod test {
             .connect_lazy("postgres://localhost/fluxpay")
             .unwrap();
         let response = build_routes(Vec::new())
-            .with_state(Arc::new(AppState::new(&pool, "local", Vec::new())))
+            .with_state(Arc::new(AppState::new(
+                &pool,
+                "local",
+                Vec::new(),
+                "http://localhost:3000",
+            )))
             .oneshot(
                 Request::get("/api/v1/auth/logout")
                     .body(Body::empty())
@@ -154,7 +165,12 @@ mod test {
             .connect_lazy("postgres://localhost/fluxpay")
             .unwrap();
         let response = build_routes(Vec::new())
-            .with_state(Arc::new(AppState::new(&pool, "local", Vec::new())))
+            .with_state(Arc::new(AppState::new(
+                &pool,
+                "local",
+                Vec::new(),
+                "http://localhost:3000",
+            )))
             .oneshot(
                 Request::get("/api/v1/auth/missing")
                     .body(Body::empty())
@@ -188,7 +204,12 @@ mod test {
             .connect_lazy("postgres://localhost/fluxpay")
             .unwrap();
         let response = build_routes(Vec::new())
-            .with_state(Arc::new(AppState::new(&pool, "local", Vec::new())))
+            .with_state(Arc::new(AppState::new(
+                &pool,
+                "local",
+                Vec::new(),
+                "http://localhost:3000",
+            )))
             .oneshot(request)
             .await
             .unwrap();
@@ -214,7 +235,12 @@ mod test {
             .body(Body::from("{}"))
             .unwrap();
         let response = build_routes(Vec::new())
-            .with_state(Arc::new(AppState::new(&pool, "local", Vec::new())))
+            .with_state(Arc::new(AppState::new(
+                &pool,
+                "local",
+                Vec::new(),
+                "http://localhost:3000",
+            )))
             .oneshot(request)
             .await
             .unwrap();
@@ -236,8 +262,9 @@ mod test {
         let pool = PgPoolOptions::new()
             .connect_lazy("postgres://localhost/fluxpay")
             .unwrap();
-        let app = build_routes(vec![allowed_origin.parse().unwrap()])
-            .with_state::<()>(Arc::new(AppState::new(&pool, "local", Vec::new())));
+        let app = build_routes(vec![allowed_origin.parse().unwrap()]).with_state::<()>(Arc::new(
+            AppState::new(&pool, "local", Vec::new(), "http://localhost:3000"),
+        ));
 
         for (origin, expected) in [
             (allowed_origin, Some(allowed_origin)),
