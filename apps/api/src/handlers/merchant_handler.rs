@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
-use axum::{Router, extract::State, http::StatusCode, routing::post};
-use fluxpay_core::domain::merchant::{CreateMerchant, MerchantResponse};
+use axum::{Router, extract::{Path, State}, http::StatusCode, routing::{post, get}};
+use fluxpay_core::domain::merchant::{CreateMerchant, MerchantMember, MerchantResponse};
 
 use crate::{errors::ApiError, extractors::{auth::AuthenticatedSession, request::ReqJson, trusted_origin::TrustedOrigin}, state::AppState, utils::response::SuccessResponse};
 
 
 pub fn build_merchant_routes() -> Router<Arc<AppState>> {
     Router::new()
+        .route("/{id}/members", get(get_members_by_merchant_id))
         .route("/", post(create_merchant))
 }
 
@@ -20,4 +21,14 @@ async fn create_merchant(
     let merchant = app_state.merchant_uc.create_with_owner(&user.id, req).await?;
 
     Ok(SuccessResponse::new(merchant.into()).with_status(StatusCode::CREATED))
+}
+
+async fn get_members_by_merchant_id(
+    State(app_state): State<Arc<AppState>>,
+    _: AuthenticatedSession,
+    Path(id): Path<String>,
+) -> Result<SuccessResponse<Vec<MerchantMember>>, ApiError> {
+    let members = app_state.merchant_uc.get_members_by_merchant_id(&id).await?;
+
+    Ok(SuccessResponse::new(members))
 }

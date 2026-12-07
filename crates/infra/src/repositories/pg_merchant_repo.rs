@@ -1,6 +1,5 @@
 use fluxpay_core::{
-    application::{errors::CoreRepositoryError, ports::merchant_repo::MerchantRepository},
-    domain::merchant::{Merchant, MerchantInfo},
+    application::{errors::CoreRepositoryError, ports::merchant_repo::MerchantRepository}, domain::merchant::{Merchant, MerchantInfo, MerchantMember},
 };
 use sqlx::PgPool;
 
@@ -32,6 +31,29 @@ impl MerchantRepository for PgMerchantRepository {
             ORDER BY m.id
             "#,
             user_id
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| super::map_sqlx_error(e, None))
+    }
+
+    async fn get_members_by_merchant_id(
+        &self,
+        merchant_id: &str,
+    ) -> Result<Vec<MerchantMember>, CoreRepositoryError> {
+        sqlx::query_as!(
+            MerchantMember,
+            r#"
+            SELECT u.id AS user_id, u.email, mm.role
+            FROM merchant_memberships AS mm
+            JOIN merchants AS m ON m.id = mm.merchant_id
+            JOIN users AS u ON u.id = mm.user_id
+            WHERE mm.merchant_id = $1
+              AND m.deleted_at IS NULL
+              AND u.deleted_at IS NULL
+            ORDER BY mm.created_at, u.id
+            "#,
+            merchant_id
         )
         .fetch_all(&self.pool)
         .await

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use validator::Validate;
 
-use crate::{application::{errors::{CoreRepositoryError, CoreUsecaseError}, ports::merchant_repo::MerchantRepository}, domain::merchant::{CreateMerchant, Merchant, MerchantInfo}};
+use crate::{application::{errors::{CoreRepositoryError, CoreUsecaseError}, ports::merchant_repo::MerchantRepository}, domain::merchant::{CreateMerchant, Merchant, MerchantInfo, MerchantMember}};
 
 
 #[derive(Clone)]
@@ -22,6 +22,15 @@ impl MerchantUsecase {
         let merchants = self.merchant_repo.list_memberships(user_id).await?;
 
         Ok(merchants)
+    }
+
+    pub async fn get_members_by_merchant_id(
+        &self,
+        merchant_id: &str,
+    ) -> Result<Vec<MerchantMember>, CoreUsecaseError> {
+        let members = self.merchant_repo.get_members_by_merchant_id(merchant_id).await?;
+
+        Ok(members)
     }
 
     pub async fn create_with_owner(

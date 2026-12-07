@@ -76,3 +76,10 @@ impl From<Merchant> for MerchantResponse {
         }
     }
 }
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct MerchantMember {
+    pub user_id: String,
+    pub email: String,
+    pub role: String,
+}
