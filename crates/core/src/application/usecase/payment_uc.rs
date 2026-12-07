@@ -11,10 +11,7 @@ use crate::{
     },
     domain::{
         api_key::ApiKey,
-        payment::{
-            CreatePayment, INITIAL_PAYMENT_STATUS, INITIAL_PAYMENT_VERSION, NewPaymentIntent,
-            PaymentCreated,
-        },
+        payment::{CreatePayment, NewPaymentIntent, PaymentCreated},
     },
 };
 
@@ -40,6 +37,7 @@ impl PaymentUsecase {
     pub async fn create(
         &self,
         key: &ApiKey,
+        idempotency_key: &str,
         mut request: CreatePayment,
     ) -> Result<PaymentCreated, CoreUsecaseError> {
         request.order_ref = request.order_ref.trim().to_owned();
@@ -54,26 +52,20 @@ impl PaymentUsecase {
             expires_at: Utc::now() + Duration::minutes(30),
         };
 
-        let expires_at = self
-            .repository
-            .create_with_checkout(key, &intent, &checkout_id, &token_hash)
+        self.repository
+            .create_with_checkout(
+                key,
+                idempotency_key,
+                &intent,
+                &checkout_id,
+                &token_hash,
+                format!("{}/checkout/{token}", self.checkout_base_url),
+            )
             .await
             .map_err(|error| match error {
                 CoreRepositoryError::Conflict => CoreUsecaseError::PaymentOrderAlreadyExists,
                 other => other.into(),
             })?
-            .ok_or(CoreUsecaseError::InvalidCredentials)?;
-
-        Ok(PaymentCreated {
-            id: intent.id,
-            order_ref: intent.request.order_ref,
-            amount: intent.request.amount,
-            currency: intent.request.currency,
-            capture_mode: intent.request.capture_mode,
-            status: INITIAL_PAYMENT_STATUS,
-            checkout_url: format!("{}/checkout/{token}", self.checkout_base_url),
-            expires_at,
-            version: INITIAL_PAYMENT_VERSION,
-        })
+            .ok_or(CoreUsecaseError::InvalidCredentials)
     }
 }

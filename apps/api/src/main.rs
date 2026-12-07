@@ -12,6 +12,7 @@ async fn main() -> anyhow::Result<()> {
     let api_config = ApiConfig::init_from_env().context("failed to load config")?;
     let cors_origins = api_config.cors_origins()?;
     let checkout_base_url = api_config.checkout_base_url()?;
+    let idempotency_encryption_key = api_config.idempotency_encryption_key()?;
 
     fluxpay_telemetry::tracer::init(&api_config.app_env, &api_config.log_format)?;
 
@@ -30,6 +31,7 @@ async fn main() -> anyhow::Result<()> {
         &api_config.app_env,
         cors_origins,
         checkout_base_url,
+        idempotency_encryption_key,
     )));
 
     tracing::info!("API is running at port {}", api_config.app_port);

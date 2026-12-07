@@ -1,8 +1,9 @@
 use anyhow::{Context, ensure};
 use axum::http::{HeaderValue, Uri};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use envconfig::Envconfig;
 
-#[derive(Debug, Clone, Envconfig)]
+#[derive(Clone, Envconfig)]
 pub struct ApiConfig {
     #[envconfig(from = "APP_ENV", default = "local")]
     pub app_env: String,
@@ -21,9 +22,20 @@ pub struct ApiConfig {
 
     #[envconfig(from = "CHECKOUT_BASE_URL", default = "http://localhost:3000")]
     checkout_base_url: String,
+
+    #[envconfig(from = "IDEMPOTENCY_ENCRYPTION_KEY")]
+    idempotency_encryption_key: String,
 }
 
 impl ApiConfig {
+    pub fn idempotency_encryption_key(&self) -> anyhow::Result<[u8; 32]> {
+        STANDARD
+            .decode(self.idempotency_encryption_key.trim())
+            .ok()
+            .and_then(|bytes| bytes.try_into().ok())
+            .context("IDEMPOTENCY_ENCRYPTION_KEY must encode exactly 32 bytes in Base64")
+    }
+
     pub fn checkout_base_url(&self) -> anyhow::Result<&str> {
         let base = self.checkout_base_url.trim().trim_end_matches('/');
         let uri: Uri = base.parse().context("invalid CHECKOUT_BASE_URL")?;

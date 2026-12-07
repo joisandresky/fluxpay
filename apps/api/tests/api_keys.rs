@@ -90,6 +90,7 @@ async fn keys_are_scoped_to_the_merchant_and_revocable(pool: PgPool) {
         "local",
         origins.clone(),
         "http://localhost:3000",
+        [42; 32],
     ));
     let app = build_routes(origins).with_state(state.clone());
     let (_, owner) = create_account(&app, "owner@example.test").await;

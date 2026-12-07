@@ -8,6 +8,9 @@ use crate::handlers::routes::REQUEST_ID;
 
 #[derive(Debug, Error)]
 pub enum ApiError {
+    #[error("idempotency key already used for a different request")]
+    IdempotencyConflict,
+
     #[error("invalid Idempotency-Key header")]
     InvalidIdempotencyKey,
 
@@ -78,6 +81,10 @@ pub enum ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> axum::response::Response {
         let (status, code, message) = match self {
+            Self::IdempotencyConflict => conflict(
+                "IDEMPOTENCY_CONFLICT",
+                "Idempotency key was already used for a different request",
+            ),
             Self::InvalidIdempotencyKey => error_parts(
                 StatusCode::BAD_REQUEST,
                 "INVALID_IDEMPOTENCY_KEY",
@@ -192,6 +199,9 @@ impl IntoResponse for ApiError {
 impl From<CoreUsecaseError> for ApiError {
     fn from(value: CoreUsecaseError) -> Self {
         match value {
+            CoreUsecaseError::RepositoryError(CoreRepositoryError::IdempotencyConflict) => {
+                Self::IdempotencyConflict
+            }
             CoreUsecaseError::PaymentOrderAlreadyExists => Self::PaymentOrderAlreadyExists,
             CoreUsecaseError::InvalidApiKeyScopes => Self::InvalidApiKeyScopes,
             CoreUsecaseError::EmailAlreadyRegistered => Self::EmailAlreadyRegistered,

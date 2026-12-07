@@ -59,6 +59,7 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
         "local",
         Vec::new(),
         "https://checkout.example.test",
+        [42; 32],
     ));
     let app = build_routes(Vec::new()).with_state(state.clone());
     let (_, read_token) = state
@@ -125,8 +126,30 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
         .unwrap();
     assert_eq!(count, 0);
 
-    let (status, body) = create_payment(&app, Some(&write_token), Some("create-1"), &payload).await;
+    let mut attempts = tokio::task::JoinSet::new();
+    for _ in 0..100 {
+        let app = app.clone();
+        let token = write_token.clone();
+        let payload = payload.clone();
+        attempts.spawn(async move {
+            create_payment(&app, Some(&token), Some("create-1"), &payload).await
+        });
+    }
+    let (status, body) = attempts.join_next().await.unwrap().unwrap();
     assert_eq!(status, StatusCode::CREATED, "{body}");
+    while let Some(attempt) = attempts.join_next().await {
+        assert_eq!(attempt.unwrap(), (StatusCode::CREATED, body.clone()));
+    }
+    let counts: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM payment_intents),
+                (SELECT count(*) FROM checkout_sessions),
+                (SELECT count(*) FROM idempotency_records)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (1, 1, 1));
+
     let payment = &body["data"];
     assert_eq!(payment["status"], "REQUIRES_PAYMENT");
     assert_eq!(payment["order_ref"], "order_001");
@@ -152,6 +175,46 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
     assert_ne!(stored.2, token);
     assert!(stored.3);
 
+    let ciphertext: Vec<u8> =
+        sqlx::query_scalar("SELECT encrypted_response FROM idempotency_records WHERE id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        !ciphertext
+            .windows(token.len())
+            .any(|bytes| bytes == token.as_bytes())
+    );
+
+    let restarted = build_routes(Vec::new()).with_state(Arc::new(AppState::new(
+        &pool,
+        "local",
+        Vec::new(),
+        "https://changed-checkout.example.test",
+        [42; 32],
+    )));
+    let mut equivalent = payload.clone();
+    equivalent["order_ref"] = json!("order_001");
+    equivalent["description"] = Value::Null;
+    assert_eq!(
+        create_payment(
+            &restarted,
+            Some(&write_token),
+            Some("create-1"),
+            &equivalent
+        )
+        .await,
+        (StatusCode::CREATED, body.clone())
+    );
+
+    let mut changed = payload.clone();
+    changed["amount"] = json!(150001);
+    let (status, conflict) =
+        create_payment(&app, Some(&write_token), Some("create-1"), &changed).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(conflict["error"]["code"], "IDEMPOTENCY_CONFLICT");
+
     let (status, duplicate) =
         create_payment(&app, Some(&write_token), Some("different"), &payload).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -163,10 +226,12 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
         StatusCode::CREATED
     );
 
-    sqlx::query("ALTER TABLE checkout_sessions ADD CHECK (FALSE) NOT VALID")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "ALTER TABLE checkout_sessions ADD CONSTRAINT force_rollback CHECK (FALSE) NOT VALID",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let mut rollback = payload.clone();
     rollback["order_ref"] = json!("rollback");
     assert_eq!(
@@ -181,6 +246,22 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(count, 0);
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM idempotency_records WHERE key = 'rollback'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+    sqlx::query("ALTER TABLE checkout_sessions DROP CONSTRAINT force_rollback")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        create_payment(&app, Some(&write_token), Some("rollback"), &rollback)
+            .await
+            .0,
+        StatusCode::CREATED
+    );
 
     state
         .api_key_uc
@@ -188,7 +269,7 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(
-        create_payment(&app, Some(&write_token), Some("revoked"), &rollback)
+        create_payment(&app, Some(&write_token), Some("create-1"), &payload)
             .await
             .0,
         StatusCode::UNAUTHORIZED

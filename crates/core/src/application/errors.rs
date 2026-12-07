@@ -7,6 +7,9 @@ use crate::application::ports::{
 
 #[derive(Debug, Error)]
 pub enum CoreRepositoryError {
+    #[error("idempotency key already used for a different request")]
+    IdempotencyConflict,
+
     #[error("db: conflict")]
     Conflict,
     #[error("db: unavaialble")]

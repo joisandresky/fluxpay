@@ -35,7 +35,7 @@ impl CaptureMode {
     }
 }
 
-#[derive(Deserialize, Validate)]
+#[derive(Deserialize, Serialize, Validate)]
 pub struct CreatePayment {
     #[validate(length(min = 1, message = "Order reference is required"))]
     pub order_ref: String,
@@ -56,14 +56,14 @@ pub struct NewPaymentIntent {
     pub expires_at: DateTime<Utc>,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 pub struct PaymentCreated {
     pub id: String,
     pub order_ref: String,
     pub amount: i64,
     pub currency: Currency,
     pub capture_mode: CaptureMode,
-    pub status: &'static str,
+    pub status: String,
     pub checkout_url: String,
     pub expires_at: DateTime<Utc>,
     pub version: i32,

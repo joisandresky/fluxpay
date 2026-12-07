@@ -31,6 +31,7 @@ impl AppState {
         app_env: &str,
         trusted_origins: Vec<HeaderValue>,
         checkout_base_url: &str,
+        idempotency_encryption_key: [u8; 32],
     ) -> Self {
         let password_hasher = Arc::new(Argon2PasswordHasher {});
         let session_tokenizer = Arc::new(Sha256SessionTokenizer {});
@@ -51,7 +52,10 @@ impl AppState {
             session_tokenizer.clone(),
         ));
         let payment_uc = Arc::new(PaymentUsecase::new(
-            Arc::new(PgPaymentRepository(db_pool.clone())),
+            Arc::new(PgPaymentRepository::new(
+                db_pool.clone(),
+                idempotency_encryption_key,
+            )),
             session_tokenizer,
             checkout_base_url,
         ));

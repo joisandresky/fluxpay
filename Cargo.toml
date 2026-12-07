@@ -24,6 +24,7 @@ argon2 = "0.5"
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.23.1"
 sha2 = "0.11.3"
+ring = "0.17.14"
 validator = { version = "0.20", features = ["derive"] }
 
 fluxpay-core = { path = "crates/core" }

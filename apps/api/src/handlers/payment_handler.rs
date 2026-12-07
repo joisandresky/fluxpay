@@ -53,16 +53,19 @@ async fn create_payment(
     ReqJson(request): ReqJson<CreatePayment>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut keys = headers.get_all("idempotency-key").iter();
-    if !keys
+    let idempotency_key = keys
         .next()
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| !value.trim().is_empty() && value.len() <= 255)
-        || keys.next().is_some()
-    {
+        .filter(|value| !value.trim().is_empty() && value.len() <= 255)
+        .ok_or(ApiError::InvalidIdempotencyKey)?;
+    if keys.next().is_some() {
         return Err(ApiError::InvalidIdempotencyKey);
     }
 
-    let payment = state.payment_uc.create(&key, request).await?;
+    let payment = state
+        .payment_uc
+        .create(&key, idempotency_key, request)
+        .await?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         SuccessResponse::new(payment).with_status(StatusCode::CREATED),

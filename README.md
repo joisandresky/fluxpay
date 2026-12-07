@@ -16,6 +16,8 @@ If you don't already have an `.env`, copy the example:
 cp .env.example .env
 ```
 
+Generate a key with `openssl rand -base64 32` and set `IDEMPOTENCY_ENCRYPTION_KEY` in `.env`. Keep the same key across restarts so payment retries can replay the original checkout link.
+
 Apply the migrations before building. SQLx checks queries against the database at compile time.
 
 ```sh

@@ -137,6 +137,7 @@ mod test {
                 "local",
                 Vec::new(),
                 "http://localhost:3000",
+                [42; 32],
             )))
             .oneshot(
                 Request::get("/api/v1/auth/logout")
@@ -170,6 +171,7 @@ mod test {
                 "local",
                 Vec::new(),
                 "http://localhost:3000",
+                [42; 32],
             )))
             .oneshot(
                 Request::get("/api/v1/auth/missing")
@@ -209,6 +211,7 @@ mod test {
                 "local",
                 Vec::new(),
                 "http://localhost:3000",
+                [42; 32],
             )))
             .oneshot(request)
             .await
@@ -240,6 +243,7 @@ mod test {
                 "local",
                 Vec::new(),
                 "http://localhost:3000",
+                [42; 32],
             )))
             .oneshot(request)
             .await
@@ -263,7 +267,13 @@ mod test {
             .connect_lazy("postgres://localhost/fluxpay")
             .unwrap();
         let app = build_routes(vec![allowed_origin.parse().unwrap()]).with_state::<()>(Arc::new(
-            AppState::new(&pool, "local", Vec::new(), "http://localhost:3000"),
+            AppState::new(
+                &pool,
+                "local",
+                Vec::new(),
+                "http://localhost:3000",
+                [42; 32],
+            ),
         ));
 
         for (origin, expected) in [
