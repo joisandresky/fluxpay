@@ -1,0 +1,1 @@
+DROP INDEX payment_intents_merchant_created_id_idx;

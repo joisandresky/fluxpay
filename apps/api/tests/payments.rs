@@ -10,6 +10,21 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+async fn get_payment(app: &Router, path: &str, token: Option<&str>) -> (StatusCode, Value) {
+    let mut request = Request::get(path);
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 16_384).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
 async fn create_payment(
     app: &Router,
     token: Option<&str>,
@@ -156,6 +171,13 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
     assert_eq!(payment["version"], 1);
     let id = payment["id"].as_str().unwrap();
     assert!(id.parse::<ulid::Ulid>().is_ok());
+    let (status, detail) =
+        get_payment(&app, &format!("/api/v1/payments/{id}"), Some(&read_token)).await;
+    assert_eq!(status, StatusCode::OK);
+    for field in ["id", "amount", "status", "expires_at"] {
+        assert_eq!(detail["data"][field], payment[field]);
+    }
+    assert!(detail["data"].get("checkout_url").is_none());
     let token = payment["checkout_url"]
         .as_str()
         .unwrap()
@@ -272,6 +294,116 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
         create_payment(&app, Some(&write_token), Some("create-1"), &payload)
             .await
             .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn reads_only_merchant_payments_and_pages_tied_timestamps(pool: PgPool) {
+    sqlx::raw_sql(
+        "INSERT INTO users (id, email, password_hash) VALUES ('owner', 'owner@example.test', 'fixture');
+         INSERT INTO merchants (id, name, email) VALUES
+           ('a', 'Shop A', 'a@example.test'), ('b', 'Shop B', 'b@example.test');
+         INSERT INTO merchant_memberships (merchant_id, user_id, role) VALUES
+           ('a', 'owner', 'owner'), ('b', 'owner', 'owner');
+         INSERT INTO payment_intents (id, merchant_id, order_ref, amount, currency, capture_mode, status, version, created_at, expires_at)
+         VALUES
+           ('01ARZ3NDEKTSV4RRFFQ69G5FA1', 'a', 'older', 1000, 'IDR', 'AUTOMATIC', 'REQUIRES_PAYMENT', 1, '2026-12-01T08:00:00Z', '2026-12-01T08:30:00Z'),
+           ('01ARZ3NDEKTSV4RRFFQ69G5FA2', 'a', 'tie-view', 2000, 'IDR', 'MANUAL', 'AUTHORIZED', 1, '2026-12-02T08:00:00Z', '2026-12-02T08:30:00Z'),
+           ('01ARZ3NDEKTSV4RRFFQ69G5FA3', 'a', 'tie-top', 3000, 'IDR', 'AUTOMATIC', 'REQUIRES_PAYMENT', 1, '2026-12-02T08:00:00Z', '2026-12-02T08:30:00Z'),
+           ('01ARZ3NDEKTSV4RRFFQ69G5FA4', 'b', 'other-shop', 4000, 'IDR', 'AUTOMATIC', 'REQUIRES_PAYMENT', 1, '2026-12-03T08:00:00Z', '2026-12-03T08:30:00Z');",
+    ).execute(&pool).await.unwrap();
+
+    let state = Arc::new(AppState::new(
+        &pool,
+        "local",
+        Vec::new(),
+        "https://checkout.example.test",
+        [42; 32],
+    ));
+    let app = build_routes(Vec::new()).with_state(state.clone());
+    let (read_key, token) = state
+        .api_key_uc
+        .create("a", "owner", vec!["payments:read".into()])
+        .await
+        .unwrap();
+    let (_, write_token) = state
+        .api_key_uc
+        .create("a", "owner", vec!["payments:write".into()])
+        .await
+        .unwrap();
+
+    let first_path = "/api/v1/payments?limit=1";
+    let (status, first) = get_payment(&app, first_path, Some(&token)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["data"].as_array().unwrap().len(), 1);
+    assert_eq!(first["data"][0]["order_ref"], "tie-top");
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let (status, second) = get_payment(
+        &app,
+        &format!("/api/v1/payments?limit=2&cursor={cursor}"),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second["data"].as_array().unwrap().len(), 2);
+    assert_eq!(second["data"][0]["order_ref"], "tie-view");
+    assert_eq!(second["data"][1]["order_ref"], "older");
+    assert!(second["next_cursor"].is_null());
+
+    let (status, filtered) = get_payment(
+        &app,
+        "/api/v1/payments?status=AUTHORIZED&created_from=2026-12-02T08:00:00Z&created_before=2026-12-03T08:00:00Z&order_ref=tie-view",
+        Some(&token),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(filtered["data"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["data"][0]["order_ref"], "tie-view");
+    for query in [
+        "order_ref=other-shop",
+        "order_ref=tie-top&status=AUTHORIZED",
+        "created_before=2026-12-01T08:00:00Z",
+    ] {
+        let (status, filtered) =
+            get_payment(&app, &format!("/api/v1/payments?{query}"), Some(&token)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(filtered, json!({"data": [], "next_cursor": null}));
+    }
+    let outside = "/api/v1/payments/01ARZ3NDEKTSV4RRFFQ69G5FA4";
+    let missing = "/api/v1/payments/01ARZ3NDEKTSV4RRFFQ69G5FA5";
+    for path in [outside, missing] {
+        let (status, body) = get_payment(&app, path, Some(&token)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"]["code"], "NOT_FOUND");
+    }
+    for invalid in [
+        "limit=0",
+        "limit=101",
+        "cursor=not-a-cursor",
+        "status=PAID",
+        "created_from=bad",
+        "created_from=2026-12-03T08:00:00Z&created_before=2026-12-02T08:00:00Z",
+    ] {
+        let (status, body) =
+            get_payment(&app, &format!("/api/v1/payments?{invalid}"), Some(&token)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"]["code"], "INVALID_PAYMENT_QUERY");
+    }
+    assert_eq!(
+        get_payment(&app, first_path, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        get_payment(&app, first_path, Some(&write_token)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    state
+        .api_key_uc
+        .revoke("a", "owner", &read_key.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        get_payment(&app, first_path, Some(&token)).await.0,
         StatusCode::UNAUTHORIZED
     );
 }

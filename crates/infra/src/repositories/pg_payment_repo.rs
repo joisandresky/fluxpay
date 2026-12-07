@@ -4,6 +4,7 @@ use fluxpay_core::{
         api_key::ApiKey,
         payment::{
             INITIAL_PAYMENT_STATUS, INITIAL_PAYMENT_VERSION, NewPaymentIntent, PaymentCreated,
+            PaymentDetails, PaymentFilters,
         },
     },
 };
@@ -31,6 +32,62 @@ impl PgPaymentRepository {
 
 #[async_trait::async_trait]
 impl PaymentRepository for PgPaymentRepository {
+    async fn find(
+        &self,
+        merchant_id: &str,
+        id: &str,
+    ) -> Result<Option<PaymentDetails>, CoreRepositoryError> {
+        sqlx::query_as!(
+            PaymentDetails,
+            r#"
+            SELECT id, order_ref, amount, currency, capture_mode, description,
+                   status, version, created_at, expires_at
+            FROM payment_intents
+            WHERE merchant_id = $1 AND id = $2
+            "#,
+            merchant_id,
+            id,
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| map_sqlx_error(error, None))
+    }
+
+    async fn list(
+        &self,
+        merchant_id: &str,
+        filters: &PaymentFilters,
+    ) -> Result<Vec<PaymentDetails>, CoreRepositoryError> {
+        let cursor = filters.cursor.as_ref();
+        sqlx::query_as!(
+            PaymentDetails,
+            r#"
+            SELECT id, order_ref, amount, currency, capture_mode, description,
+                   status, version, created_at, expires_at
+            FROM payment_intents
+            WHERE merchant_id = $1
+              AND ($2::text IS NULL OR status = $2)
+              AND ($3::text IS NULL OR order_ref = $3)
+              AND ($4::timestamptz IS NULL OR created_at >= $4)
+              AND ($5::timestamptz IS NULL OR created_at < $5)
+              AND ($6::timestamptz IS NULL OR (created_at, id) < ($6, $7::text))
+            ORDER BY created_at DESC, id DESC
+            LIMIT $8
+            "#,
+            merchant_id,
+            filters.status.map(|status| status.as_str()),
+            filters.order_ref.as_deref(),
+            filters.created_from,
+            filters.created_before,
+            cursor.map(|cursor| cursor.created_at),
+            cursor.map(|cursor| cursor.id.as_str()),
+            i64::from(filters.limit) + 1,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| map_sqlx_error(error, None))
+    }
+
     async fn create_with_checkout(
         &self,
         key: &ApiKey,

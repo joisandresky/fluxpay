@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 base64.workspace = true
+chrono.workspace = true
 tokio.workspace = true
 axum.workspace = true
 axum-extra.workspace = true

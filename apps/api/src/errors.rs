@@ -8,6 +8,9 @@ use crate::handlers::routes::REQUEST_ID;
 
 #[derive(Debug, Error)]
 pub enum ApiError {
+    #[error("invalid payment query")]
+    InvalidPaymentQuery,
+
     #[error("idempotency key already used for a different request")]
     IdempotencyConflict,
 
@@ -81,6 +84,11 @@ pub enum ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> axum::response::Response {
         let (status, code, message) = match self {
+            Self::InvalidPaymentQuery => error_parts(
+                StatusCode::BAD_REQUEST,
+                "INVALID_PAYMENT_QUERY",
+                "Check the payment filters, limit, and cursor",
+            ),
             Self::IdempotencyConflict => conflict(
                 "IDEMPOTENCY_CONFLICT",
                 "Idempotency key was already used for a different request",

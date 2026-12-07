@@ -11,7 +11,10 @@ use crate::{
     },
     domain::{
         api_key::ApiKey,
-        payment::{CreatePayment, NewPaymentIntent, PaymentCreated},
+        payment::{
+            CreatePayment, NewPaymentIntent, PaymentCreated, PaymentCursor, PaymentDetails,
+            PaymentFilters,
+        },
     },
 };
 
@@ -67,5 +70,35 @@ impl PaymentUsecase {
                 other => other.into(),
             })?
             .ok_or(CoreUsecaseError::InvalidCredentials)
+    }
+
+    pub async fn get(
+        &self,
+        merchant_id: &str,
+        id: &str,
+    ) -> Result<PaymentDetails, CoreUsecaseError> {
+        self.repository
+            .find(merchant_id, id)
+            .await?
+            .ok_or(CoreUsecaseError::NotFound)
+    }
+
+    pub async fn list(
+        &self,
+        merchant_id: &str,
+        filters: &PaymentFilters,
+    ) -> Result<(Vec<PaymentDetails>, Option<PaymentCursor>), CoreUsecaseError> {
+        let mut payments = self.repository.list(merchant_id, filters).await?;
+        let limit = usize::from(filters.limit);
+        let cursor = if payments.len() > limit {
+            payments.truncate(limit);
+            payments.last().map(|last| PaymentCursor {
+                created_at: last.created_at,
+                id: last.id.clone(),
+            })
+        } else {
+            None
+        };
+        Ok((payments, cursor))
     }
 }
