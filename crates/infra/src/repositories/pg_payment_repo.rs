@@ -1,15 +1,18 @@
+use chrono::{DateTime, Utc};
 use fluxpay_core::{
     application::{errors::CoreRepositoryError, ports::payment_repo::PaymentRepository},
     domain::{
         api_key::ApiKey,
         payment::{
-            INITIAL_PAYMENT_STATUS, INITIAL_PAYMENT_VERSION, NewPaymentIntent, PaymentCreated,
-            PaymentDetails, PaymentFilters,
+            INITIAL_PAYMENT_STATUS, INITIAL_PAYMENT_VERSION, NewPaymentIntent,
+            PaymentAttemptStatus, PaymentClosure, PaymentCreated, PaymentDetails, PaymentFilters,
+            PaymentStatus,
         },
     },
 };
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
+use ulid::Ulid;
 
 use super::map_sqlx_error;
 use crate::security::payment_replay::PaymentReplayCipher;
@@ -28,10 +31,205 @@ impl PgPaymentRepository {
             replay_cipher: PaymentReplayCipher::new(replay_key),
         }
     }
+
+    async fn lock_intent(
+        tx: &mut Transaction<'_, Postgres>,
+        merchant_id: &str,
+        intent_id: &str,
+    ) -> Result<Option<LockedIntent>, CoreRepositoryError> {
+        sqlx::query_as(
+            "SELECT status, closure_requested, expires_at FROM payment_intents
+             WHERE merchant_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(merchant_id)
+        .bind(intent_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|error| map_sqlx_error(error, None))
+    }
+
+    async fn update_intent_status(
+        tx: &mut Transaction<'_, Postgres>,
+        intent_id: &str,
+        status: PaymentStatus,
+    ) -> Result<(), CoreRepositoryError> {
+        sqlx::query(
+            "UPDATE payment_intents SET status = $2, version = version + 1
+             WHERE id = $1",
+        )
+        .bind(intent_id)
+        .bind(status.as_str())
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| map_sqlx_error(error, None))?;
+        Ok(())
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct LockedIntent {
+    status: String,
+    closure_requested: Option<String>,
+    expires_at: DateTime<Utc>,
+}
+
+impl LockedIntent {
+    fn status(&self) -> Result<PaymentStatus, CoreRepositoryError> {
+        PaymentStatus::from_db(&self.status).ok_or(CoreRepositoryError::Unexpected)
+    }
+
+    fn requested_closure(&self) -> Result<Option<PaymentClosure>, CoreRepositoryError> {
+        match self.closure_requested.as_deref() {
+            Some("CANCELED") => Ok(Some(PaymentClosure::Cancel)),
+            Some("EXPIRED") => Ok(Some(PaymentClosure::Expire)),
+            None if self.expires_at <= Utc::now() => Ok(Some(PaymentClosure::Expire)),
+            None => Ok(None),
+            Some(_) => Err(CoreRepositoryError::Unexpected),
+        }
+    }
 }
 
 #[async_trait::async_trait]
 impl PaymentRepository for PgPaymentRepository {
+    async fn start_attempt(
+        &self,
+        merchant_id: &str,
+        intent_id: &str,
+    ) -> Result<Option<String>, CoreRepositoryError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| map_sqlx_error(error, None))?;
+        let Some(intent) = Self::lock_intent(&mut tx, merchant_id, intent_id).await? else {
+            return Ok(None);
+        };
+        if intent.status()? != PaymentStatus::RequiresPayment
+            || intent.requested_closure()?.is_some()
+        {
+            return Err(CoreRepositoryError::Conflict);
+        }
+
+        let attempt_id = Ulid::generate().to_string();
+        sqlx::query(
+            "INSERT INTO payment_attempts (id, payment_intent_id, status) VALUES ($1, $2, $3)",
+        )
+        .bind(&attempt_id)
+        .bind(intent_id)
+        .bind(PaymentAttemptStatus::Created.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| map_sqlx_error(error, Some("payment_attempts_one_active_idx")))?;
+        Self::update_intent_status(&mut tx, intent_id, PaymentStatus::Processing).await?;
+        tx.commit()
+            .await
+            .map_err(|error| map_sqlx_error(error, None))?;
+        Ok(Some(attempt_id))
+    }
+
+    async fn record_attempt_status(
+        &self,
+        merchant_id: &str,
+        intent_id: &str,
+        attempt_id: &str,
+        status: PaymentAttemptStatus,
+    ) -> Result<Option<()>, CoreRepositoryError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| map_sqlx_error(error, None))?;
+        let Some(intent) = Self::lock_intent(&mut tx, merchant_id, intent_id).await? else {
+            return Ok(None);
+        };
+        let current: Option<String> = sqlx::query_scalar(
+            "SELECT status FROM payment_attempts WHERE payment_intent_id = $1 AND id = $2",
+        )
+        .bind(intent_id)
+        .bind(attempt_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|error| map_sqlx_error(error, None))?;
+        let Some(current) = current else {
+            return Ok(None);
+        };
+        let current =
+            PaymentAttemptStatus::from_db(&current).ok_or(CoreRepositoryError::Unexpected)?;
+        let intent_status = intent.status()?;
+        let next_intent = current
+            .transition(intent_status, status, intent.requested_closure()?)
+            .ok_or(CoreRepositoryError::Conflict)?;
+
+        if current != status {
+            sqlx::query(
+                "UPDATE payment_attempts SET status = $2, updated_at = now() WHERE id = $1",
+            )
+            .bind(attempt_id)
+            .bind(status.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| map_sqlx_error(error, Some("payment_attempts_one_captured_idx")))?;
+        }
+        if next_intent != intent_status {
+            Self::update_intent_status(&mut tx, intent_id, next_intent).await?;
+        }
+        tx.commit()
+            .await
+            .map_err(|error| map_sqlx_error(error, None))?;
+        Ok(Some(()))
+    }
+
+    async fn request_closure(
+        &self,
+        merchant_id: &str,
+        intent_id: &str,
+        closure: PaymentClosure,
+    ) -> Result<Option<()>, CoreRepositoryError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| map_sqlx_error(error, None))?;
+        let Some(intent) = Self::lock_intent(&mut tx, merchant_id, intent_id).await? else {
+            return Ok(None);
+        };
+        let requested_status = closure.status();
+        let status = intent.status()?;
+        if status == requested_status {
+            return Ok(Some(()));
+        }
+        if let PaymentClosure::Expire = closure
+            && intent.expires_at > Utc::now()
+        {
+            return Err(CoreRepositoryError::Conflict);
+        }
+        match status {
+            PaymentStatus::RequiresPayment => {
+                Self::update_intent_status(&mut tx, intent_id, requested_status).await?;
+            }
+            PaymentStatus::Processing | PaymentStatus::Authorized => {
+                if let Some(existing) = intent.closure_requested {
+                    return if existing == requested_status.as_str() {
+                        Ok(Some(()))
+                    } else {
+                        Err(CoreRepositoryError::Conflict)
+                    };
+                }
+                sqlx::query("UPDATE payment_intents SET closure_requested = $2 WHERE id = $1")
+                    .bind(intent_id)
+                    .bind(requested_status.as_str())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| map_sqlx_error(error, None))?;
+            }
+            _ => return Err(CoreRepositoryError::Conflict),
+        }
+        tx.commit()
+            .await
+            .map_err(|error| map_sqlx_error(error, None))?;
+        Ok(Some(()))
+    }
+
     async fn find(
         &self,
         merchant_id: &str,

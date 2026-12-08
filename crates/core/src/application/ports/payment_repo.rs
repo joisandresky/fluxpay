@@ -2,12 +2,36 @@ use crate::{
     application::errors::CoreRepositoryError,
     domain::{
         api_key::ApiKey,
-        payment::{NewPaymentIntent, PaymentCreated, PaymentDetails, PaymentFilters},
+        payment::{
+            NewPaymentIntent, PaymentAttemptStatus, PaymentClosure, PaymentCreated, PaymentDetails,
+            PaymentFilters,
+        },
     },
 };
 
 #[async_trait::async_trait]
 pub trait PaymentRepository: Send + Sync {
+    async fn start_attempt(
+        &self,
+        merchant_id: &str,
+        intent_id: &str,
+    ) -> Result<Option<String>, CoreRepositoryError>;
+
+    async fn record_attempt_status(
+        &self,
+        merchant_id: &str,
+        intent_id: &str,
+        attempt_id: &str,
+        status: PaymentAttemptStatus,
+    ) -> Result<Option<()>, CoreRepositoryError>;
+
+    async fn request_closure(
+        &self,
+        merchant_id: &str,
+        intent_id: &str,
+        closure: PaymentClosure,
+    ) -> Result<Option<()>, CoreRepositoryError>;
+
     async fn find(
         &self,
         merchant_id: &str,

@@ -5,7 +5,7 @@ use validator::Validate;
 pub const INITIAL_PAYMENT_STATUS: &str = "REQUIRES_PAYMENT";
 pub const INITIAL_PAYMENT_VERSION: i32 = 1;
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum PaymentStatus {
     RequiresPayment,
@@ -17,6 +17,19 @@ pub enum PaymentStatus {
 }
 
 impl PaymentStatus {
+    pub fn from_db(value: &str) -> Option<Self> {
+        [
+            Self::RequiresPayment,
+            Self::Processing,
+            Self::Authorized,
+            Self::Succeeded,
+            Self::Canceled,
+            Self::Expired,
+        ]
+        .into_iter()
+        .find(|status| status.as_str() == value)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::RequiresPayment => INITIAL_PAYMENT_STATUS,
@@ -120,4 +133,88 @@ pub struct PaymentCreated {
     pub checkout_url: String,
     pub expires_at: DateTime<Utc>,
     pub version: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaymentAttemptStatus {
+    Created,
+    Submitted,
+    Unknown,
+    Authorized,
+    Captured,
+    Declined,
+    Voided,
+}
+
+#[derive(Clone, Copy)]
+pub enum PaymentClosure {
+    Cancel,
+    Expire,
+}
+
+impl PaymentClosure {
+    pub fn status(self) -> PaymentStatus {
+        match self {
+            Self::Cancel => PaymentStatus::Canceled,
+            Self::Expire => PaymentStatus::Expired,
+        }
+    }
+}
+
+impl PaymentAttemptStatus {
+    pub fn from_db(value: &str) -> Option<Self> {
+        [
+            Self::Created,
+            Self::Submitted,
+            Self::Unknown,
+            Self::Authorized,
+            Self::Captured,
+            Self::Declined,
+            Self::Voided,
+        ]
+        .into_iter()
+        .find(|status| status.as_str() == value)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Created => "CREATED",
+            Self::Submitted => "SUBMITTED",
+            Self::Unknown => "UNKNOWN",
+            Self::Authorized => "AUTHORIZED",
+            Self::Captured => "CAPTURED",
+            Self::Declined => "DECLINED",
+            Self::Voided => "VOIDED",
+        }
+    }
+
+    // The caller must verify provider outcomes before applying them.
+    pub fn transition(
+        self,
+        intent: PaymentStatus,
+        next: Self,
+        closure: Option<PaymentClosure>,
+    ) -> Option<PaymentStatus> {
+        use PaymentAttemptStatus::*;
+
+        if self == next {
+            return Some(intent);
+        }
+
+        let safe_to_close =
+            || closure.map_or(PaymentStatus::RequiresPayment, PaymentClosure::status);
+
+        match (intent, self, next) {
+            (PaymentStatus::Processing, Created, Submitted)
+            | (PaymentStatus::Processing, Created | Submitted, Unknown) => Some(intent),
+            (PaymentStatus::Processing, Created | Submitted | Unknown, Authorized) => {
+                Some(PaymentStatus::Authorized)
+            }
+            (PaymentStatus::Processing, Created | Submitted | Unknown, Captured)
+            | (PaymentStatus::Authorized, Authorized, Captured) => Some(PaymentStatus::Succeeded),
+            (PaymentStatus::Processing, Created | Submitted | Unknown, Declined)
+            | (PaymentStatus::Authorized, Authorized, Voided) => Some(safe_to_close()),
+            _ => None,
+        }
+    }
 }
