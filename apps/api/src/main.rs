@@ -17,11 +17,11 @@ async fn main() -> anyhow::Result<()> {
     fluxpay_telemetry::tracer::init(&api_config.app_env, &api_config.log_format)?;
 
     let db_pool = fluxpay_infra::db::postgres::connect_postgres(&api_config.db_url).await?;
-    tracing::info!("failed to connect into database!");
+    tracing::info!("successfully connect into database!"); // LOL just realized got wrong message :)
 
-    tracing::info!("Doing Migration...");
-    fluxpay_infra::db::postgres::migrate(&db_pool).await?;
-    tracing::info!("Migration Done");
+    // tracing::info!("Doing Migration...");
+    // fluxpay_infra::db::postgres::migrate(&db_pool).await?;
+    // tracing::info!("Migration Done");
 
     let address = format!("127.0.0.1:{}", api_config.app_port);
     let listener = TcpListener::bind(&address).await?;
