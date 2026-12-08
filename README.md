@@ -40,3 +40,35 @@ Registration returns `201 Created` with the account ID, email, and creation time
 Run the API tests with `cargo test --locked -p fluxpay-api`. The API key integration test creates a temporary PostgreSQL database, so use the local Compose credentials or a local role with `CREATEDB`.
 
 `docker compose down` stops PostgreSQL and keeps the data volume.
+
+## Run the mock PSP
+
+The simulator uses its own PostgreSQL instance and accepts test charges on loopback.
+Copy the `PSP_*` settings from `.env.example` into `.env` and set
+`PSP_SERVICE_TOKEN` with the output of `openssl rand -hex 32`.
+
+```sh
+docker compose up -d --wait psp-postgres
+cargo run --locked -p fluxpay-mock-psp
+```
+
+The simulator migrates `PSP_DATABASE_URL` at startup. Export the same
+`PSP_SERVICE_TOKEN` in your request shell.
+
+```sh
+curl -X POST http://127.0.0.1:8081/operations \
+  -H "Authorization: Bearer ${PSP_SERVICE_TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -d '{"operation_id":"order-123-charge","type":"CHARGE","merchant_ref":"shop-a","amount":150000,"currency":"IDR","method":"CARD_TEST"}'
+
+curl http://127.0.0.1:8081/operations/order-123-charge \
+  -H "Authorization: Bearer ${PSP_SERVICE_TOKEN}"
+```
+
+The first valid charge returns `201` with `SUCCEEDED`, a provider reference,
+and version `1`. The same request returns `200` with the original result.
+Reusing the ID with a different valid payload returns `409`. Lookup of an
+unknown ID returns `404`, which means the operation is absent at lookup time.
+
+Run simulator tests with `cargo test --locked -p fluxpay-mock-psp` using
+`DATABASE_URL` pointed at a local PostgreSQL role with `CREATEDB`.

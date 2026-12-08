@@ -600,6 +600,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluxpay-mock-psp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "dotenvy",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "subtle",
+ "tokio",
+ "tower",
+ "ulid",
+]
+
+[[package]]
 name = "fluxpay-telemetry"
 version = "0.1.0"
 dependencies = [
