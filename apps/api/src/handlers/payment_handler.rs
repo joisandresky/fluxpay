@@ -21,6 +21,7 @@ use crate::{
 };
 
 struct PaymentWriter(ApiKey);
+
 struct PaymentReader(ApiKey);
 
 impl FromRequestParts<Arc<AppState>> for PaymentWriter {
@@ -58,13 +59,16 @@ async fn authorize_payment(
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .ok_or(ApiError::Unauthorized)?;
+
     let mut fields = authorization.split_ascii_whitespace();
     let (Some(scheme), Some(token), None) = (fields.next(), fields.next(), fields.next()) else {
         return Err(ApiError::Unauthorized);
     };
+
     if !scheme.eq_ignore_ascii_case("Bearer") {
         return Err(ApiError::Unauthorized);
     }
+
     Ok(state.api_key_uc.authorize(token, scope).await?)
 }
 
@@ -107,6 +111,7 @@ async fn list_payments(
     let Query(query) = query.map_err(|_| ApiError::InvalidPaymentQuery)?;
     let limit = query.limit.unwrap_or(25);
     let order_ref = query.order_ref.map(|value| value.trim().to_owned());
+
     if !(1..=100).contains(&limit)
         || order_ref.as_ref().is_some_and(String::is_empty)
         || query
@@ -116,6 +121,7 @@ async fn list_payments(
     {
         return Err(ApiError::InvalidPaymentQuery);
     }
+
     let filters = PaymentFilters {
         status: query.status,
         order_ref,
@@ -124,6 +130,7 @@ async fn list_payments(
         cursor: query.cursor.as_deref().map(decode_cursor).transpose()?,
         limit,
     };
+
     let (data, cursor) = state.payment_uc.list(&key.merchant_id, &filters).await?;
     let next_cursor = cursor
         .map(|cursor| {
@@ -132,6 +139,7 @@ async fn list_payments(
                 .map_err(|_| ApiError::InternalError)
         })
         .transpose()?;
+
     Ok(Json(PaymentList { data, next_cursor }))
 }
 
@@ -139,11 +147,13 @@ fn decode_cursor(value: &str) -> Result<PaymentCursor, ApiError> {
     if value.len() > 512 {
         return Err(ApiError::InvalidPaymentQuery);
     }
+
     let decoded = URL_SAFE_NO_PAD
         .decode(value)
         .map_err(|_| ApiError::InvalidPaymentQuery)?;
     let cursor: PaymentCursor =
         serde_json::from_slice(&decoded).map_err(|_| ApiError::InvalidPaymentQuery)?;
+
     let id = cursor
         .id
         .parse::<ulid::Ulid>()
@@ -151,6 +161,7 @@ fn decode_cursor(value: &str) -> Result<PaymentCursor, ApiError> {
     if id.to_string() != cursor.id {
         return Err(ApiError::InvalidPaymentQuery);
     }
+
     Ok(cursor)
 }
 
@@ -166,6 +177,7 @@ async fn create_payment(
         .and_then(|value| value.to_str().ok())
         .filter(|value| !value.trim().is_empty() && value.len() <= 255)
         .ok_or(ApiError::InvalidIdempotencyKey)?;
+
     if keys.next().is_some() {
         return Err(ApiError::InvalidIdempotencyKey);
     }
@@ -174,6 +186,7 @@ async fn create_payment(
         .payment_uc
         .create(&key, idempotency_key, request)
         .await?;
+
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         SuccessResponse::new(payment).with_status(StatusCode::CREATED),

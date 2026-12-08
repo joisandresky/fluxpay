@@ -35,6 +35,7 @@ impl AppState {
     ) -> Self {
         let password_hasher = Arc::new(Argon2PasswordHasher {});
         let session_tokenizer = Arc::new(Sha256SessionTokenizer {});
+
         let user_repo = Arc::new(PgUserRepository::new(db_pool));
         let session_repo = Arc::new(PgSessionRepository::new(db_pool));
         let merchant_repo = Arc::new(PgMerchantRepository::new(db_pool));
@@ -46,11 +47,13 @@ impl AppState {
             password_hasher,
             session_tokenizer.clone(),
         ));
+
         let api_key_uc = Arc::new(ApiKeyUsecase::new(
             Arc::new(PgApiKeyRepository::new(db_pool.clone())),
             merchant_repo.clone(),
             session_tokenizer.clone(),
         ));
+
         let payment_uc = Arc::new(PaymentUsecase::new(
             Arc::new(PgPaymentRepository::new(
                 db_pool.clone(),

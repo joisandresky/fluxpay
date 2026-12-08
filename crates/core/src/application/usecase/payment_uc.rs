@@ -49,6 +49,7 @@ impl PaymentUsecase {
         let token = self.tokenizer.generate()?;
         let token_hash = self.tokenizer.hash(&token);
         let checkout_id = Ulid::generate().to_string();
+
         let intent = NewPaymentIntent {
             id: Ulid::generate().to_string(),
             request,
@@ -90,6 +91,7 @@ impl PaymentUsecase {
     ) -> Result<(Vec<PaymentDetails>, Option<PaymentCursor>), CoreUsecaseError> {
         let mut payments = self.repository.list(merchant_id, filters).await?;
         let limit = usize::from(filters.limit);
+
         let cursor = if payments.len() > limit {
             payments.truncate(limit);
             payments.last().map(|last| PaymentCursor {
@@ -99,6 +101,7 @@ impl PaymentUsecase {
         } else {
             None
         };
+
         Ok((payments, cursor))
     }
 }

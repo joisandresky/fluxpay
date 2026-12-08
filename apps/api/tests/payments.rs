@@ -8,6 +8,7 @@ use axum::{
 use fluxpay_api::{handlers::routes::build_routes, state::AppState};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Barrier;
 use tower::ServiceExt;
 
 async fn get_payment(app: &Router, path: &str, token: Option<&str>) -> (StatusCode, Value) {
@@ -141,12 +142,16 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
         .unwrap();
     assert_eq!(count, 0);
 
+    let start = Arc::new(Barrier::new(100));
     let mut attempts = tokio::task::JoinSet::new();
     for _ in 0..100 {
         let app = app.clone();
         let token = write_token.clone();
         let payload = payload.clone();
+        let start = start.clone();
+
         attempts.spawn(async move {
+            start.wait().await;
             create_payment(&app, Some(&token), Some("create-1"), &payload).await
         });
     }
@@ -232,6 +237,7 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
 
     let mut changed = payload.clone();
     changed["amount"] = json!(150001);
+
     let (status, conflict) =
         create_payment(&app, Some(&write_token), Some("create-1"), &changed).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -247,6 +253,50 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
             .0,
         StatusCode::CREATED
     );
+
+    let mut competing = payload.clone();
+    competing["order_ref"] = json!("order-race");
+    let start = Barrier::new(2);
+    let submit = async |key: &str| {
+        start.wait().await;
+        create_payment(&app, Some(&write_token), Some(key), &competing).await
+    };
+
+    let (first, second) = tokio::join!(submit("race-1"), submit("race-2"));
+    let ((_, created), (conflict_status, conflict)) = if first.0 == StatusCode::CREATED {
+        (first, second)
+    } else {
+        assert_eq!(second.0, StatusCode::CREATED);
+        (second, first)
+    };
+    assert_eq!(conflict_status, StatusCode::CONFLICT);
+    assert_eq!(conflict["error"]["code"], "ORDER_ALREADY_EXISTS");
+
+    let intents: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM payment_intents WHERE merchant_id = $1 AND order_ref = 'order-race'",
+    )
+    .bind(&merchant)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(intents, vec![created["data"]["id"].as_str().unwrap()]);
+
+    let checkouts: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM checkout_sessions WHERE payment_intent_id = $1")
+            .bind(&intents[0])
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(checkouts, 1);
+
+    let claims: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM idempotency_records WHERE merchant_id = $1 AND key IN ('race-1', 'race-2')",
+    )
+    .bind(&merchant)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(claims, intents);
 
     sqlx::query(
         "ALTER TABLE checkout_sessions ADD CONSTRAINT force_rollback CHECK (FALSE) NOT VALID",

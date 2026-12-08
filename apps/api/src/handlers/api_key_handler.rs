@@ -46,6 +46,7 @@ async fn list_keys(
     query: Result<Query<MerchantQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<SuccessResponse<Vec<ApiKey>>, ApiError> {
     let Query(query) = query.map_err(|_| ApiError::InvalidMerchantQuery)?;
+
     let keys = state.api_key_uc.list(&query.merchant_id, &user.id).await?;
     Ok(SuccessResponse::new(keys))
 }
@@ -58,10 +59,12 @@ async fn create_key(
     ReqJson(request): ReqJson<CreateApiKey>,
 ) -> Result<impl IntoResponse, ApiError> {
     let Query(query) = query.map_err(|_| ApiError::InvalidMerchantQuery)?;
+
     let (key, token) = state
         .api_key_uc
         .create(&query.merchant_id, &user.id, request.scopes)
         .await?;
+
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         SuccessResponse::new(CreatedApiKey { key, token }).with_status(StatusCode::CREATED),
@@ -76,9 +79,11 @@ async fn revoke_key(
     query: Result<Query<MerchantQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<StatusCode, ApiError> {
     let Query(query) = query.map_err(|_| ApiError::InvalidMerchantQuery)?;
+
     state
         .api_key_uc
         .revoke(&query.merchant_id, &user.id, &id)
         .await?;
+
     Ok(StatusCode::NO_CONTENT)
 }

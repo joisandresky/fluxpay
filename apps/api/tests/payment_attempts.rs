@@ -30,6 +30,7 @@ async fn one_active_attempt_and_late_capture_after_timeout(pool: PgPool) {
     use PaymentAttemptStatus::*;
 
     let repo = fixture(&pool).await;
+
     let (left, right) = tokio::join!(
         repo.start_attempt("a", "intent"),
         repo.start_attempt("a", "intent")
@@ -59,6 +60,7 @@ async fn one_active_attempt_and_late_capture_after_timeout(pool: PgPool) {
         .await
         .unwrap()
         .unwrap();
+
     let attempt_status: String =
         sqlx::query_scalar("SELECT status FROM payment_attempts WHERE id = $1")
             .bind(&retry)

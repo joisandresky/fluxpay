@@ -77,6 +77,7 @@ impl MerchantUsecase {
         let mut req = req;
         req.name = req.name.trim().to_string();
         req.validate()?;
+
         let merchant = self
             .merchant_repo
             .create_with_owner(user_id, req.into())

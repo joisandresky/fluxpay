@@ -93,6 +93,7 @@ async fn keys_are_scoped_to_the_merchant_and_revocable(pool: PgPool) {
         [42; 32],
     ));
     let app = build_routes(origins).with_state(state.clone());
+
     let (_, owner) = create_account(&app, "owner@example.test").await;
     let (viewer_id, viewer) = create_account(&app, "viewer@example.test").await;
     let (_, outsider) = create_account(&app, "outsider@example.test").await;
@@ -135,6 +136,7 @@ async fn keys_are_scoped_to_the_merchant_and_revocable(pool: PgPool) {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
+
     let (status, headers, created) = request(&app, Method::POST, &keys, Some(&owner), scopes).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
@@ -143,6 +145,7 @@ async fn keys_are_scoped_to_the_merchant_and_revocable(pool: PgPool) {
     let token = key["token"].as_str().unwrap();
     assert!(token.starts_with("fp_test_"));
     assert!(key.get("key_hash").is_none());
+
     let stored_hash: String = sqlx::query_scalar("SELECT key_hash FROM api_keys WHERE id = $1")
         .bind(key_id)
         .fetch_one(&pool)
@@ -160,6 +163,7 @@ async fn keys_are_scoped_to_the_merchant_and_revocable(pool: PgPool) {
         state.api_key_uc.authorize(token, "payments:write").await,
         Err(CoreUsecaseError::Forbidden)
     ));
+
     let (status, _, listed) = request(&app, Method::GET, &keys, Some(&owner), Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     let items = listed["data"].as_array().unwrap();

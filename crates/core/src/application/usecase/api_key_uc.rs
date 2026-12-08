@@ -57,6 +57,7 @@ impl ApiKeyUsecase {
         {
             return Err(CoreUsecaseError::InvalidApiKeyScopes);
         }
+
         scopes.sort_unstable();
         if scopes.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(CoreUsecaseError::InvalidApiKeyScopes);
@@ -71,11 +72,13 @@ impl ApiKeyUsecase {
             key_hash: self.tokenizer.hash(&token),
             scopes,
         };
+
         let metadata = self
             .keys
             .create(merchant_id, actor_id, &key)
             .await?
             .ok_or(CoreUsecaseError::NotFound)?;
+
         Ok((metadata, token))
     }
 
@@ -95,6 +98,7 @@ impl ApiKeyUsecase {
         key_id: &str,
     ) -> Result<(), CoreUsecaseError> {
         require_merchant_owner(self.merchants.as_ref(), merchant_id, actor_id).await?;
+
         if !self.keys.revoke(merchant_id, actor_id, key_id).await? {
             return Err(CoreUsecaseError::NotFound);
         }
@@ -112,9 +116,11 @@ impl ApiKeyUsecase {
             .find_active_by_hash(&hash)
             .await?
             .ok_or(CoreUsecaseError::InvalidCredentials)?;
+
         if !key.scopes.iter().any(|scope| scope == required_scope) {
             return Err(CoreUsecaseError::Forbidden);
         }
+
         Ok(key)
     }
 }

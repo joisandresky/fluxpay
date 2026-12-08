@@ -101,9 +101,11 @@ impl PaymentRepository for PgPaymentRepository {
             .begin()
             .await
             .map_err(|error| map_sqlx_error(error, None))?;
+
         let Some(intent) = Self::lock_intent(&mut tx, merchant_id, intent_id).await? else {
             return Ok(None);
         };
+
         if intent.status()? != PaymentStatus::RequiresPayment
             || intent.requested_closure()?.is_some()
         {
@@ -120,10 +122,13 @@ impl PaymentRepository for PgPaymentRepository {
         .execute(&mut *tx)
         .await
         .map_err(|error| map_sqlx_error(error, Some("payment_attempts_one_active_idx")))?;
+
         Self::update_intent_status(&mut tx, intent_id, PaymentStatus::Processing).await?;
+
         tx.commit()
             .await
             .map_err(|error| map_sqlx_error(error, None))?;
+
         Ok(Some(attempt_id))
     }
 
@@ -139,9 +144,11 @@ impl PaymentRepository for PgPaymentRepository {
             .begin()
             .await
             .map_err(|error| map_sqlx_error(error, None))?;
+
         let Some(intent) = Self::lock_intent(&mut tx, merchant_id, intent_id).await? else {
             return Ok(None);
         };
+
         let current: Option<String> = sqlx::query_scalar(
             "SELECT status FROM payment_attempts WHERE payment_intent_id = $1 AND id = $2",
         )
@@ -173,6 +180,7 @@ impl PaymentRepository for PgPaymentRepository {
         if next_intent != intent_status {
             Self::update_intent_status(&mut tx, intent_id, next_intent).await?;
         }
+
         tx.commit()
             .await
             .map_err(|error| map_sqlx_error(error, None))?;
@@ -190,9 +198,11 @@ impl PaymentRepository for PgPaymentRepository {
             .begin()
             .await
             .map_err(|error| map_sqlx_error(error, None))?;
+
         let Some(intent) = Self::lock_intent(&mut tx, merchant_id, intent_id).await? else {
             return Ok(None);
         };
+
         let requested_status = closure.status();
         let status = intent.status()?;
         if status == requested_status {
@@ -203,6 +213,7 @@ impl PaymentRepository for PgPaymentRepository {
         {
             return Err(CoreRepositoryError::Conflict);
         }
+
         match status {
             PaymentStatus::RequiresPayment => {
                 Self::update_intent_status(&mut tx, intent_id, requested_status).await?;
@@ -224,6 +235,7 @@ impl PaymentRepository for PgPaymentRepository {
             }
             _ => return Err(CoreRepositoryError::Conflict),
         }
+
         tx.commit()
             .await
             .map_err(|error| map_sqlx_error(error, None))?;
@@ -321,6 +333,7 @@ impl PaymentRepository for PgPaymentRepository {
         .fetch_optional(&mut *tx)
         .await
         .map_err(|error| map_sqlx_error(error, None))?;
+
         if authorized.is_none() {
             return Ok(None);
         }
@@ -340,6 +353,7 @@ impl PaymentRepository for PgPaymentRepository {
         .execute(&mut *tx)
         .await
         .map_err(|error| map_sqlx_error(error, None))?;
+
         if claim.rows_affected() == 0 {
             let record = sqlx::query!(
                 r#"
@@ -354,9 +368,11 @@ impl PaymentRepository for PgPaymentRepository {
             .fetch_one(&mut *tx)
             .await
             .map_err(|error| map_sqlx_error(error, None))?;
+
             if record.request_fingerprint.as_slice() != &fingerprint[..] {
                 return Err(CoreRepositoryError::IdempotencyConflict);
             }
+
             let ciphertext = record
                 .encrypted_response
                 .ok_or(CoreRepositoryError::Unexpected)?;
@@ -409,6 +425,7 @@ impl PaymentRepository for PgPaymentRepository {
             expires_at,
             version: INITIAL_PAYMENT_VERSION,
         };
+
         let ciphertext = self.replay_cipher.encrypt(&intent.id, &response)?;
         sqlx::query!(
             "UPDATE idempotency_records SET encrypted_response = $2 WHERE id = $1",
@@ -422,6 +439,7 @@ impl PaymentRepository for PgPaymentRepository {
         tx.commit()
             .await
             .map_err(|error| map_sqlx_error(error, None))?;
+
         Ok(Some(response))
     }
 }

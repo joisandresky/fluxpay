@@ -21,6 +21,7 @@ impl PaymentReplayCipher {
         SystemRandom::new()
             .fill(&mut nonce)
             .map_err(|_| CoreRepositoryError::Unexpected)?;
+
         let mut ciphertext =
             serde_json::to_vec(response).map_err(|_| CoreRepositoryError::Unexpected)?;
         self.0
@@ -30,6 +31,7 @@ impl PaymentReplayCipher {
                 &mut ciphertext,
             )
             .map_err(|_| CoreRepositoryError::Unexpected)?;
+
         let mut stored = nonce.to_vec();
         stored.extend(ciphertext);
         Ok(stored)
@@ -45,6 +47,7 @@ impl PaymentReplayCipher {
             .ok_or(CoreRepositoryError::Unexpected)?;
         let nonce =
             Nonce::try_assume_unique_for_key(nonce).map_err(|_| CoreRepositoryError::Unexpected)?;
+
         let plaintext = self
             .0
             .open_in_place(nonce, Aad::from(record_id), ciphertext)
