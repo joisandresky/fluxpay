@@ -72,3 +72,24 @@ unknown ID returns `404`, which means the operation is absent at lookup time.
 
 Run simulator tests with `cargo test --locked -p fluxpay-mock-psp` using
 `DATABASE_URL` pointed at a local PostgreSQL role with `CREATEDB`.
+
+### Run a second PSP
+
+Start the second database with `docker compose up -d --wait psp-postgres-b`.
+In a second terminal, load or export the `PSP_B_*` settings from `.env`
+and generate a separate token for PSP B. Run the same binary with those settings:
+
+```sh
+PSP_PORT="$PSP_B_PORT" \
+PSP_DATABASE_URL="$PSP_B_DATABASE_URL" \
+PSP_SERVICE_TOKEN="$PSP_B_SERVICE_TOKEN" \
+cargo run --locked -p fluxpay-mock-psp
+```
+
+Each provider has its own database, port, and service token. For local routing,
+copy the `PSP_ROUTING_JSON` example into `.env` and uncomment it. Startup
+validates each enabled provider's HTTP(S) origin, capability list, and token
+reference. For a matching method and capture mode, the lowest numeric priority
+wins and ties are resolved by provider ID. Increment the configuration version
+when editing routing rules. The payment worker will use these rules when it
+creates durable provider operations.

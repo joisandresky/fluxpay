@@ -2,6 +2,7 @@ use anyhow::{Context, ensure};
 use axum::http::{HeaderValue, Uri};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use envconfig::Envconfig;
+use fluxpay_infra::provider_routing::ProviderRouting;
 
 #[derive(Clone, Envconfig)]
 pub struct ApiConfig {
@@ -25,9 +26,16 @@ pub struct ApiConfig {
 
     #[envconfig(from = "IDEMPOTENCY_ENCRYPTION_KEY")]
     idempotency_encryption_key: String,
+
+    #[envconfig(from = "PSP_ROUTING_JSON", default = "")]
+    psp_routing_json: String,
 }
 
 impl ApiConfig {
+    pub fn provider_routing(&self) -> anyhow::Result<ProviderRouting> {
+        ProviderRouting::from_json(&self.psp_routing_json, |name| std::env::var(name).ok())
+    }
+
     pub fn idempotency_encryption_key(&self) -> anyhow::Result<[u8; 32]> {
         STANDARD
             .decode(self.idempotency_encryption_key.trim())

@@ -6,6 +6,7 @@ use fluxpay_core::application::usecase::{
     user_uc::UserUsecase,
 };
 use fluxpay_infra::{
+    provider_routing::ProviderRouting,
     repositories::{
         pg_api_key_repo::PgApiKeyRepository, pg_merchant_repo::PgMerchantRepository,
         pg_payment_repo::PgPaymentRepository, pg_session_repo::PgSessionRepository,
@@ -23,6 +24,7 @@ pub struct AppState {
     pub merchant_uc: Arc<MerchantUsecase>,
     pub api_key_uc: Arc<ApiKeyUsecase>,
     pub payment_uc: Arc<PaymentUsecase>,
+    pub provider_routing: Arc<ProviderRouting>,
 }
 
 impl AppState {
@@ -71,6 +73,7 @@ impl AppState {
             merchant_uc,
             api_key_uc,
             payment_uc,
+            provider_routing: Arc::default(),
         }
     }
 }

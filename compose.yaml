@@ -32,6 +32,24 @@ services:
       timeout: 3s
       retries: 15
 
+  psp-postgres-b:
+    image: postgres:17
+    profiles: [psp]
+    environment:
+      POSTGRES_DB: fluxpay_psp_b
+      POSTGRES_USER: fluxpay_psp_b
+      POSTGRES_PASSWORD: local_psp_b_password
+    ports:
+      - "127.0.0.1:5435:5432"
+    volumes:
+      - psp_postgres_b_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "fluxpay_psp_b", "-d", "fluxpay_psp_b"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
 volumes:
   postgres_data:
   psp_postgres_data:
+  psp_postgres_b_data:
