@@ -112,6 +112,7 @@ cargo run --locked -p fluxpay-api --bin provider-worker -- enqueue "$MERCHANT_ID
 ```
 
 The enqueue command is for trusted sandbox operators. It prints the operation
-ID after committing the attempt, selected PSP, and job. The worker replays that
-ID at the original PSP when it has to recover a job. After five unsuccessful
-dispatch attempts, the job stops and the payment stays `PROCESSING`.
+ID after committing the attempt, selected PSP, and job. If the worker cannot
+verify the charge result, its next lease looks up that ID at the original PSP.
+An ambiguous lookup, including a `404`, keeps the payment `PROCESSING` and
+schedules another lookup with a delay capped at 32 seconds.

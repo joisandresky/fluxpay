@@ -1,3 +1,11 @@
+use axum::{
+    Router,
+    extract::Request,
+    http::{Method, StatusCode},
+    middleware::{self, Next},
+    response::IntoResponse,
+    routing::get,
+};
 use fluxpay_infra::{
     provider_routing::ProviderRouting, provider_worker::ProviderWorker,
     repositories::pg_provider_jobs::PgProviderJobs,
@@ -35,7 +43,7 @@ async fn seed_intent(pool: &PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn recovers_after_provider_commit_and_fences_expired_worker(pool: PgPool) {
+async fn inquires_after_lost_charge_response_and_fences_old_lease(pool: PgPool) {
     seed_intent(&pool).await;
 
     sqlx::query("CREATE SCHEMA psp")
@@ -58,7 +66,19 @@ async fn recovers_after_provider_commit_and_fences_expired_worker(pool: PgPool) 
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let app = fluxpay_mock_psp::router(psp_pool.clone(), TOKEN).unwrap();
+    let app = fluxpay_mock_psp::router(psp_pool.clone(), TOKEN)
+        .unwrap()
+        .layer(middleware::from_fn(
+            |request: Request, next: Next| async move {
+                let method = request.method().clone();
+                let response = next.run(request).await;
+                if method == Method::POST {
+                    assert_eq!(response.status(), StatusCode::CREATED);
+                    return StatusCode::GATEWAY_TIMEOUT.into_response();
+                }
+                response
+            },
+        ));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let jobs = PgProviderJobs::new(pool.clone());
@@ -100,15 +120,15 @@ async fn recovers_after_provider_commit_and_fences_expired_worker(pool: PgPool) 
         (Some(job), None) | (None, Some(job)) => job,
         _ => panic!("expected exactly one lease"),
     };
-    let first_receipt = worker.dispatch(&config, &first).await.unwrap();
+    assert!(worker.dispatch(&config, &first).await.is_none());
+    assert!(jobs.finish(&first, None).await.unwrap());
 
-    // The PSP committed, but this worker died before recording the response.
-    sqlx::query("UPDATE provider_jobs SET lease_until = now() WHERE operation_id = $1")
+    assert!(jobs.claim().await.unwrap().is_none());
+    sqlx::query("UPDATE provider_jobs SET available_at = now() WHERE operation_id = $1")
         .bind(&operation_id)
         .execute(&pool)
         .await
         .unwrap();
-    assert!(!jobs.finish(&first, Some(first_receipt)).await.unwrap());
 
     let restarted = PgProviderJobs::new(pool.clone());
     let claim = restarted.claim().await.unwrap().unwrap();
@@ -118,6 +138,8 @@ async fn recovers_after_provider_commit_and_fences_expired_worker(pool: PgPool) 
         .dispatch(&changed_config, &claim)
         .await
         .unwrap();
+    assert!(!jobs.finish(&first, Some(receipt)).await.unwrap());
+    let receipt = worker.dispatch(&changed_config, &claim).await.unwrap();
     assert!(restarted.finish(&claim, Some(receipt)).await.unwrap());
 
     let result: (String, String, String, i64, String, Value) = sqlx::query_as(
@@ -146,18 +168,29 @@ async fn recovers_after_provider_commit_and_fences_expired_worker(pool: PgPool) 
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn unknown_result_keeps_payment_processing_after_retry_budget(pool: PgPool) {
+async fn not_found_inquiry_keeps_payment_processing_and_reschedules(pool: PgPool) {
     seed_intent(&pool).await;
     let jobs = PgProviderJobs::new(pool.clone());
-    let config = routing(1, "http://127.0.0.1:8081", true);
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let config = routing(
+        1,
+        &format!("http://{}", listener.local_addr().unwrap()),
+        true,
+    );
+    let app = Router::new().route("/operations/{id}", get(|| async { StatusCode::NOT_FOUND }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let worker = ProviderWorker::new().unwrap();
     let id = jobs
         .enqueue_charge(&config, "merchant", "intent")
         .await
         .unwrap();
 
-    for _ in 0..5 {
+    for _ in 0..7 {
         let job = jobs.claim().await.unwrap().unwrap();
-        assert!(jobs.finish(&job, None).await.unwrap());
+        let receipt = worker.dispatch(&config, &job).await;
+        assert!(receipt.is_none());
+        assert!(jobs.finish(&job, receipt).await.unwrap());
+        assert!(jobs.claim().await.unwrap().is_none());
 
         sqlx::query("UPDATE provider_jobs SET available_at = now() WHERE operation_id = $1")
             .bind(&id)
@@ -178,16 +211,17 @@ async fn unknown_result_keeps_payment_processing_after_retry_budget(pool: PgPool
     assert_eq!(
         result,
         (
-            "DEAD".into(),
+            "READY".into(),
             "UNKNOWN".into(),
             "UNKNOWN".into(),
             "PROCESSING".into()
         )
     );
-    assert!(jobs.claim().await.unwrap().is_none());
     assert!(
         jobs.enqueue_charge(&config, "merchant", "intent")
             .await
             .is_err()
     );
+
+    server.abort();
 }

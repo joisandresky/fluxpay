@@ -25,15 +25,16 @@ impl ProviderWorker {
         routing: &ProviderRouting,
         job: &ClaimedCharge,
     ) -> Option<ChargeReceipt> {
-        if job.exhausted {
-            return None;
-        }
         let provider = routing.resolve_operation(&job.provider_id, &job.provider_origin)?;
-        let mut response = self
-            .0
-            .post(format!("{}/operations", provider.base_url))
+        let operations = format!("{}/operations", provider.base_url);
+        let request = if job.inquiry {
+            self.0
+                .get(format!("{operations}/{}", job.request.operation_id))
+        } else {
+            self.0.post(operations).json(&job.request.0)
+        };
+        let mut response = request
             .bearer_auth(provider.service_token())
-            .json(&job.request.0)
             .send()
             .await
             .ok()?;

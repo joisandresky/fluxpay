@@ -34,7 +34,7 @@ pub struct ClaimedCharge {
     pub(crate) provider_id: String,
     pub(crate) provider_origin: String,
     pub(crate) request: Json<ChargeRequest>,
-    pub(crate) exhausted: bool,
+    pub(crate) inquiry: bool,
     lease_token: String,
     attempts: i32,
     intent_id: String,
@@ -127,7 +127,7 @@ impl PgProviderJobs {
         sqlx::query_as(
             "WITH picked AS (
                 SELECT operation_id, attempts FROM provider_jobs
-                WHERE (state = 'READY' AND available_at <= now())
+                WHERE (state IN ('READY', 'DEAD') AND available_at <= now())
                    OR (state = 'LEASED' AND lease_until <= now())
                 ORDER BY CASE WHEN state = 'LEASED' THEN lease_until ELSE available_at END, operation_id
                 LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -141,7 +141,7 @@ impl PgProviderJobs {
              WHERE job.operation_id = picked.operation_id
              RETURNING op.provider_id, op.provider_origin, op.request, op.attempt_id,
                        attempt.payment_intent_id AS intent_id, job.lease_token, job.attempts,
-                       picked.attempts >= 5 AS exhausted",
+                       picked.attempts > 0 AS inquiry",
         )
         .bind(Ulid::generate().to_string())
         .fetch_optional(&self.0)
@@ -158,8 +158,7 @@ impl PgProviderJobs {
         let (job_state, operation_status, attempt_status) = if receipt.is_some() {
             ("DONE", "SUCCEEDED", PaymentAttemptStatus::Captured)
         } else {
-            let state = if job.attempts == 5 { "DEAD" } else { "READY" };
-            (state, "UNKNOWN", PaymentAttemptStatus::Unknown)
+            ("READY", "UNKNOWN", PaymentAttemptStatus::Unknown)
         };
 
         let mut tx = self.0.begin().await.map_err(Self::db_error)?;
