@@ -4,7 +4,7 @@ use reqwest::{Client, StatusCode};
 
 use crate::{
     provider_routing::ProviderRouting,
-    repositories::pg_provider_jobs::{ChargeReceipt, ClaimedCharge},
+    repositories::pg_provider_jobs::{ClaimedOperation, OperationReceipt},
 };
 
 pub struct ProviderWorker(Client);
@@ -23,8 +23,8 @@ impl ProviderWorker {
     pub async fn dispatch(
         &self,
         routing: &ProviderRouting,
-        job: &ClaimedCharge,
-    ) -> Option<ChargeReceipt> {
+        job: &ClaimedOperation,
+    ) -> Option<OperationReceipt> {
         let provider = routing.resolve_operation(&job.provider_id, &job.provider_origin)?;
         let operations = format!("{}/operations", provider.base_url);
         let request = if job.inquiry {

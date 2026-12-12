@@ -1,16 +1,21 @@
 use fluxpay_core::{
     application::errors::CoreRepositoryError,
-    domain::payment::{CaptureMode, PaymentAttemptStatus, PaymentMethod},
+    domain::payment::{
+        CaptureMode, PaymentAttemptStatus, PaymentClosure, PaymentMethod, PaymentStatus,
+    },
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, types::Json};
+use sqlx::{PgPool, Postgres, Transaction, types::Json};
 use ulid::Ulid;
 
-use super::{map_sqlx_error, pg_payment_repo::PgPaymentRepository};
+use super::{
+    map_sqlx_error,
+    pg_payment_repo::{LockedIntent, PgPaymentRepository},
+};
 use crate::provider_routing::ProviderRouting;
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct ChargeRequest {
+pub(crate) struct OperationRequest {
     pub operation_id: String,
     #[serde(rename = "type")]
     pub kind: String,
@@ -18,22 +23,24 @@ pub(crate) struct ChargeRequest {
     pub amount: i64,
     pub currency: String,
     pub method: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorization_ref: Option<String>,
 }
 
 #[derive(Deserialize)]
-pub struct ChargeReceipt {
+pub struct OperationReceipt {
     #[serde(flatten)]
-    pub(crate) request: ChargeRequest,
+    pub(crate) request: OperationRequest,
     pub(crate) status: String,
     pub(crate) provider_ref: String,
     pub(crate) version: i32,
 }
 
 #[derive(sqlx::FromRow)]
-pub struct ClaimedCharge {
+pub struct ClaimedOperation {
     pub(crate) provider_id: String,
     pub(crate) provider_origin: String,
-    pub(crate) request: Json<ChargeRequest>,
+    pub(crate) request: Json<OperationRequest>,
     pub(crate) inquiry: bool,
     lease_token: String,
     attempts: i32,
@@ -44,12 +51,12 @@ pub struct ClaimedCharge {
 pub struct PgProviderJobs(PgPool);
 
 #[derive(Debug, thiserror::Error)]
-pub enum EnqueueChargeError {
+pub enum EnqueuePaymentError {
     #[error("payment intent not found")]
     NotFound,
-    #[error("only automatic card charges are supported")]
+    #[error("unsupported capture mode")]
     UnsupportedCaptureMode,
-    #[error("no eligible provider for an automatic card charge")]
+    #[error("no eligible provider for this card operation")]
     NoProvider,
     #[error(transparent)]
     Repository(#[from] CoreRepositoryError),
@@ -60,16 +67,16 @@ impl PgProviderJobs {
         Self(pool)
     }
 
-    pub async fn enqueue_charge(
+    pub async fn enqueue_payment(
         &self,
         routing: &ProviderRouting,
         merchant_id: &str,
         intent_id: &str,
-    ) -> Result<String, EnqueueChargeError> {
+    ) -> Result<String, EnqueuePaymentError> {
         let mut tx = self.0.begin().await.map_err(Self::db_error)?;
         let intent = PgPaymentRepository::lock_intent(&mut tx, merchant_id, intent_id)
             .await?
-            .ok_or(EnqueueChargeError::NotFound)?;
+            .ok_or(EnqueuePaymentError::NotFound)?;
 
         let (amount, currency, capture_mode): (i64, String, String) = sqlx::query_as(
             "SELECT amount, currency, capture_mode FROM payment_intents WHERE id = $1",
@@ -78,22 +85,25 @@ impl PgProviderJobs {
         .fetch_one(&mut *tx)
         .await
         .map_err(Self::db_error)?;
-        if capture_mode != CaptureMode::Automatic.as_str() {
-            return Err(EnqueueChargeError::UnsupportedCaptureMode);
-        }
+        let (mode, operation) = match capture_mode.as_str() {
+            "AUTOMATIC" => (CaptureMode::Automatic, "CHARGE"),
+            "MANUAL" => (CaptureMode::Manual, "AUTHORIZE"),
+            _ => return Err(EnqueuePaymentError::UnsupportedCaptureMode),
+        };
         let route = routing
-            .select(PaymentMethod::CardTest, CaptureMode::Automatic)
-            .ok_or(EnqueueChargeError::NoProvider)?;
+            .select(PaymentMethod::CardTest, mode)
+            .ok_or(EnqueuePaymentError::NoProvider)?;
 
         let attempt_id = PgPaymentRepository::insert_attempt(&mut tx, intent_id, &intent).await?;
         let operation_id = Ulid::generate().to_string();
-        let request = ChargeRequest {
+        let request = OperationRequest {
             operation_id: operation_id.clone(),
-            kind: "CHARGE".into(),
+            kind: operation.into(),
             merchant_ref: merchant_id.into(),
             amount,
             currency,
             method: "CARD_TEST".into(),
+            authorization_ref: None,
         };
 
         sqlx::query(
@@ -112,18 +122,107 @@ impl PgProviderJobs {
         .await
         .map_err(Self::db_error)?;
 
-        sqlx::query("INSERT INTO provider_jobs (operation_id) VALUES ($1)")
-            .bind(&operation_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(Self::db_error)?;
+        Self::insert_job(&mut tx, &operation_id).await?;
 
         tx.commit().await.map_err(Self::db_error)?;
 
         Ok(operation_id)
     }
 
-    pub async fn claim(&self) -> Result<Option<ClaimedCharge>, CoreRepositoryError> {
+    pub async fn enqueue_capture(
+        &self,
+        merchant_id: &str,
+        intent_id: &str,
+    ) -> Result<String, EnqueuePaymentError> {
+        let mut tx = self.0.begin().await.map_err(Self::db_error)?;
+        let intent = PgPaymentRepository::lock_intent(&mut tx, merchant_id, intent_id)
+            .await?
+            .ok_or(EnqueuePaymentError::NotFound)?;
+        if intent.status()? != PaymentStatus::Authorized || intent.requested_closure()?.is_some() {
+            return Err(CoreRepositoryError::Conflict.into());
+        }
+
+        let id = Self::enqueue_follow_up(&mut tx, intent_id, &intent, "CAPTURE").await?;
+        tx.commit().await.map_err(Self::db_error)?;
+        Ok(id)
+    }
+
+    pub async fn close_payment(
+        &self,
+        merchant_id: &str,
+        intent_id: &str,
+        closure: PaymentClosure,
+    ) -> Result<Option<String>, EnqueuePaymentError> {
+        let mut tx = self.0.begin().await.map_err(Self::db_error)?;
+        let intent = PgPaymentRepository::lock_intent(&mut tx, merchant_id, intent_id)
+            .await?
+            .ok_or(EnqueuePaymentError::NotFound)?;
+
+        PgPaymentRepository::apply_closure_request(&mut tx, intent_id, &intent, closure).await?;
+        let operation = if intent.status()? == PaymentStatus::Authorized {
+            Some(Self::enqueue_follow_up(&mut tx, intent_id, &intent, "VOID").await?)
+        } else {
+            None
+        };
+
+        tx.commit().await.map_err(Self::db_error)?;
+        Ok(operation)
+    }
+
+    async fn enqueue_follow_up(
+        tx: &mut Transaction<'_, Postgres>,
+        intent_id: &str,
+        intent: &LockedIntent,
+        kind: &str,
+    ) -> Result<String, CoreRepositoryError> {
+        let operation_id = Ulid::generate().to_string();
+        let attempt_id: String = sqlx::query_scalar(
+            "INSERT INTO provider_operations
+             (id, attempt_id, provider_id, provider_origin, routing_version, routing_reason, request)
+             SELECT $2, op.attempt_id, op.provider_id, op.provider_origin, op.routing_version,
+                    op.routing_reason, op.request || jsonb_build_object(
+                        'operation_id', $2::text, 'type', $3::text, 'authorization_ref', op.provider_ref
+                    )
+             FROM provider_operations op JOIN payment_attempts attempt ON attempt.id = op.attempt_id
+             WHERE attempt.payment_intent_id = $1 AND attempt.status = 'AUTHORIZED'
+               AND op.request->>'type' = 'AUTHORIZE' AND op.status = 'SUCCEEDED'
+             RETURNING attempt_id",
+        )
+        .bind(intent_id)
+        .bind(&operation_id)
+        .bind(kind)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(Self::db_error)?
+        .ok_or(CoreRepositoryError::Conflict)?;
+
+        PgPaymentRepository::apply_attempt_status(
+            tx,
+            intent_id,
+            &attempt_id,
+            intent,
+            PaymentAttemptStatus::Submitted,
+        )
+        .await?
+        .ok_or(CoreRepositoryError::Unexpected)?;
+        Self::insert_job(tx, &operation_id).await?;
+
+        Ok(operation_id)
+    }
+
+    async fn insert_job(
+        tx: &mut Transaction<'_, Postgres>,
+        operation_id: &str,
+    ) -> Result<(), CoreRepositoryError> {
+        sqlx::query("INSERT INTO provider_jobs (operation_id) VALUES ($1)")
+            .bind(operation_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(Self::db_error)?;
+        Ok(())
+    }
+
+    pub async fn claim(&self) -> Result<Option<ClaimedOperation>, CoreRepositoryError> {
         sqlx::query_as(
             "WITH picked AS (
                 SELECT operation_id, attempts FROM provider_jobs
@@ -151,12 +250,18 @@ impl PgProviderJobs {
 
     pub async fn finish(
         &self,
-        job: &ClaimedCharge,
-        receipt: Option<ChargeReceipt>,
+        job: &ClaimedOperation,
+        receipt: Option<OperationReceipt>,
     ) -> Result<bool, CoreRepositoryError> {
         let receipt = receipt.filter(|receipt| receipt.matches(&job.request));
         let (job_state, operation_status, attempt_status) = if receipt.is_some() {
-            ("DONE", "SUCCEEDED", PaymentAttemptStatus::Captured)
+            let status = match job.request.kind.as_str() {
+                "CHARGE" | "CAPTURE" => PaymentAttemptStatus::Captured,
+                "AUTHORIZE" => PaymentAttemptStatus::Authorized,
+                "VOID" => PaymentAttemptStatus::Voided,
+                _ => return Err(CoreRepositoryError::Unexpected),
+            };
+            ("DONE", "SUCCEEDED", status)
         } else {
             ("READY", "UNKNOWN", PaymentAttemptStatus::Unknown)
         };
@@ -207,6 +312,19 @@ impl PgProviderJobs {
         .await?
         .ok_or(CoreRepositoryError::Unexpected)?;
 
+        if attempt_status == PaymentAttemptStatus::Authorized
+            && intent.requested_closure()?.is_some()
+        {
+            let authorized = PgPaymentRepository::lock_intent(
+                &mut tx,
+                &job.request.merchant_ref,
+                &job.intent_id,
+            )
+            .await?
+            .ok_or(CoreRepositoryError::Unexpected)?;
+            Self::enqueue_follow_up(&mut tx, &job.intent_id, &authorized, "VOID").await?;
+        }
+
         tx.commit().await.map_err(Self::db_error)?;
 
         Ok(true)
@@ -217,8 +335,8 @@ impl PgProviderJobs {
     }
 }
 
-impl ChargeReceipt {
-    fn matches(&self, request: &ChargeRequest) -> bool {
+impl OperationReceipt {
+    fn matches(&self, request: &OperationRequest) -> bool {
         self.status == "SUCCEEDED"
             && self.version == 1
             && self.provider_ref.parse::<Ulid>().is_ok()
@@ -228,5 +346,6 @@ impl ChargeReceipt {
             && self.request.amount == request.amount
             && self.request.currency == request.currency
             && self.request.method == request.method
+            && self.request.authorization_ref == request.authorization_ref
     }
 }

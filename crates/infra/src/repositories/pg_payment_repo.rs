@@ -133,6 +133,48 @@ impl PgPaymentRepository {
 
         Ok(Some(()))
     }
+
+    pub(super) async fn apply_closure_request(
+        tx: &mut Transaction<'_, Postgres>,
+        intent_id: &str,
+        intent: &LockedIntent,
+        closure: PaymentClosure,
+    ) -> Result<(), CoreRepositoryError> {
+        let requested_status = closure.status();
+        let status = intent.status()?;
+        if status == requested_status {
+            return Ok(());
+        }
+        if let PaymentClosure::Expire = closure
+            && intent.expires_at > Utc::now()
+        {
+            return Err(CoreRepositoryError::Conflict);
+        }
+
+        match status {
+            PaymentStatus::RequiresPayment => {
+                Self::update_intent_status(tx, intent_id, requested_status).await?;
+            }
+            PaymentStatus::Processing | PaymentStatus::Authorized => {
+                if let Some(existing) = intent.closure_requested.as_deref() {
+                    return if existing == requested_status.as_str() {
+                        Ok(())
+                    } else {
+                        Err(CoreRepositoryError::Conflict)
+                    };
+                }
+                sqlx::query("UPDATE payment_intents SET closure_requested = $2 WHERE id = $1")
+                    .bind(intent_id)
+                    .bind(requested_status.as_str())
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(|error| map_sqlx_error(error, None))?;
+            }
+            _ => return Err(CoreRepositoryError::Conflict),
+        }
+
+        Ok(())
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -143,11 +185,11 @@ pub(super) struct LockedIntent {
 }
 
 impl LockedIntent {
-    fn status(&self) -> Result<PaymentStatus, CoreRepositoryError> {
+    pub(super) fn status(&self) -> Result<PaymentStatus, CoreRepositoryError> {
         PaymentStatus::from_db(&self.status).ok_or(CoreRepositoryError::Unexpected)
     }
 
-    fn requested_closure(&self) -> Result<Option<PaymentClosure>, CoreRepositoryError> {
+    pub(super) fn requested_closure(&self) -> Result<Option<PaymentClosure>, CoreRepositoryError> {
         match self.closure_requested.as_deref() {
             Some("CANCELED") => Ok(Some(PaymentClosure::Cancel)),
             Some("EXPIRED") => Ok(Some(PaymentClosure::Expire)),
@@ -229,38 +271,7 @@ impl PaymentRepository for PgPaymentRepository {
             return Ok(None);
         };
 
-        let requested_status = closure.status();
-        let status = intent.status()?;
-        if status == requested_status {
-            return Ok(Some(()));
-        }
-        if let PaymentClosure::Expire = closure
-            && intent.expires_at > Utc::now()
-        {
-            return Err(CoreRepositoryError::Conflict);
-        }
-
-        match status {
-            PaymentStatus::RequiresPayment => {
-                Self::update_intent_status(&mut tx, intent_id, requested_status).await?;
-            }
-            PaymentStatus::Processing | PaymentStatus::Authorized => {
-                if let Some(existing) = intent.closure_requested {
-                    return if existing == requested_status.as_str() {
-                        Ok(Some(()))
-                    } else {
-                        Err(CoreRepositoryError::Conflict)
-                    };
-                }
-                sqlx::query("UPDATE payment_intents SET closure_requested = $2 WHERE id = $1")
-                    .bind(intent_id)
-                    .bind(requested_status.as_str())
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|error| map_sqlx_error(error, None))?;
-            }
-            _ => return Err(CoreRepositoryError::Conflict),
-        }
+        Self::apply_closure_request(&mut tx, intent_id, &intent, closure).await?;
 
         tx.commit()
             .await

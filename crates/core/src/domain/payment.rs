@@ -213,6 +213,7 @@ impl PaymentAttemptStatus {
             || closure.map_or(PaymentStatus::RequiresPayment, PaymentClosure::status);
 
         match (intent, self, next) {
+            (PaymentStatus::Authorized, Authorized, Submitted) => Some(PaymentStatus::Processing),
             (PaymentStatus::Processing, Created, Submitted)
             | (PaymentStatus::Processing, Created | Submitted, Unknown) => Some(intent),
             (PaymentStatus::Processing, Created | Submitted | Unknown, Authorized) => {
@@ -221,7 +222,8 @@ impl PaymentAttemptStatus {
             (PaymentStatus::Processing, Created | Submitted | Unknown, Captured)
             | (PaymentStatus::Authorized, Authorized, Captured) => Some(PaymentStatus::Succeeded),
             (PaymentStatus::Processing, Created | Submitted | Unknown, Declined)
-            | (PaymentStatus::Authorized, Authorized, Voided) => Some(safe_to_close()),
+            | (PaymentStatus::Authorized, Authorized, Voided)
+            | (PaymentStatus::Processing, Submitted | Unknown, Voided) => Some(safe_to_close()),
             _ => None,
         }
     }

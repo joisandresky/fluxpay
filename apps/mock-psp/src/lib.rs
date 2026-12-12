@@ -46,10 +46,28 @@ async fn authorize(State(expected): State<[u8; 32]>, req: Request, next: Next) -
     PspError::Unauthorized.into_response()
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum OperationType {
     Charge,
+    Authorize,
+    Capture,
+    Void,
+}
+
+impl OperationType {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Charge => "CHARGE",
+            Self::Authorize => "AUTHORIZE",
+            Self::Capture => "CAPTURE",
+            Self::Void => "VOID",
+        }
+    }
+
+    fn requires_authorization(self) -> bool {
+        matches!(self, Self::Capture | Self::Void)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -66,7 +84,7 @@ enum Currency {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ChargeRequest {
+struct OperationRequest {
     operation_id: String,
     #[serde(rename = "type")]
     operation_type: OperationType,
@@ -74,17 +92,21 @@ struct ChargeRequest {
     amount: i64,
     currency: Currency,
     method: Method,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authorization_ref: Option<String>,
 }
 
 #[derive(Serialize)]
 struct Operation {
     operation_id: String,
     #[serde(rename = "type")]
-    operation_type: OperationType,
+    operation_type: String,
     merchant_ref: String,
     amount: i64,
     currency: Currency,
     method: Method,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authorization_ref: Option<String>,
     provider_ref: String,
     status: String,
     version: i32,
@@ -99,17 +121,20 @@ struct StoredOperation {
     status: String,
     version: i32,
     request_fingerprint: Vec<u8>,
+    kind: String,
+    authorization_ref: Option<String>,
 }
 
 impl From<StoredOperation> for Operation {
     fn from(stored: StoredOperation) -> Self {
         Self {
             operation_id: stored.operation_id,
-            operation_type: OperationType::Charge,
+            operation_type: stored.kind,
             merchant_ref: stored.merchant_ref,
             amount: stored.amount,
             currency: Currency::Idr,
             method: Method::CardTest,
+            authorization_ref: stored.authorization_ref,
             provider_ref: stored.provider_ref,
             status: stored.status,
             version: stored.version,
@@ -147,13 +172,18 @@ impl IntoResponse for PspError {
 
 async fn create_operation(
     State(pool): State<PgPool>,
-    request: Result<Json<ChargeRequest>, JsonRejection>,
+    request: Result<Json<OperationRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Operation>), PspError> {
     let Json(request) = request.map_err(|error| PspError::InvalidRequest(error.status()))?;
     if !valid_operation_id(&request.operation_id)
         || request.merchant_ref.len() > 128
         || request.merchant_ref.trim().is_empty()
         || !(1..=1_000_000_000).contains(&request.amount)
+        || request.operation_type.requires_authorization() != request.authorization_ref.is_some()
+        || request
+            .authorization_ref
+            .as_ref()
+            .is_some_and(|id| id.parse::<Ulid>().is_err())
     {
         return Err(PspError::InvalidRequest(StatusCode::BAD_REQUEST));
     }
@@ -164,16 +194,33 @@ async fn create_operation(
         .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
         .await?;
 
+    if let Some(reference) = &request.authorization_ref {
+        let valid: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM operations WHERE provider_ref = $1
+             AND kind = 'AUTHORIZE' AND merchant_ref = $2 AND amount = $3)",
+        )
+        .bind(reference)
+        .bind(&request.merchant_ref)
+        .bind(request.amount)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !valid {
+            return Err(PspError::Conflict);
+        }
+    }
+
     let inserted = sqlx::query(
-        "INSERT INTO operations (operation_id, merchant_ref, amount, provider_ref, request_fingerprint)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (operation_id) DO NOTHING",
+        "INSERT INTO operations (operation_id, merchant_ref, amount, provider_ref, request_fingerprint, kind, authorization_ref)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT DO NOTHING",
     )
     .bind(&request.operation_id)
     .bind(&request.merchant_ref)
     .bind(request.amount)
     .bind(Ulid::generate().to_string())
     .bind(&fingerprint[..])
+    .bind(request.operation_type.as_str())
+    .bind(&request.authorization_ref)
     .execute(&mut *tx)
     .await?
     .rows_affected()
@@ -181,7 +228,7 @@ async fn create_operation(
 
     let operation = find_operation(&mut tx, &request.operation_id)
         .await?
-        .ok_or(PspError::Internal)?;
+        .ok_or(PspError::Conflict)?;
     if operation.request_fingerprint != fingerprint.as_slice() {
         return Err(PspError::Conflict);
     }
@@ -230,7 +277,7 @@ async fn find_operation(
     operation_id: &str,
 ) -> Result<Option<StoredOperation>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT operation_id, merchant_ref, amount, provider_ref, status, version, request_fingerprint
+        "SELECT operation_id, merchant_ref, amount, provider_ref, status, version, request_fingerprint, kind, authorization_ref
          FROM operations WHERE operation_id = $1",
     )
     .bind(operation_id)

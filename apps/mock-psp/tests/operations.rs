@@ -139,3 +139,41 @@ async fn charge_is_authenticated_atomic_and_idempotent(pool: PgPool) {
         (StatusCode::OK, created.1)
     );
 }
+
+#[sqlx::test]
+async fn authorization_accepts_only_one_full_capture_or_void(pool: PgPool) {
+    let app = fluxpay_mock_psp::router(pool, TOKEN).unwrap();
+    let post = |payload| request(&app, Method::POST, "/operations", Some(TOKEN), payload);
+    let authorize = json!({
+        "operation_id": "authorize-1",
+        "type": "AUTHORIZE",
+        "merchant_ref": "shop-a",
+        "amount": 150_000,
+        "currency": "IDR",
+        "method": "CARD_TEST",
+    });
+
+    let (status, authorization) = post(authorize.clone()).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let mut capture = authorize;
+    capture["operation_id"] = json!("capture-1");
+    capture["type"] = json!("CAPTURE");
+    capture["authorization_ref"] = authorization["provider_ref"].clone();
+    let mut partial = capture.clone();
+    partial["amount"] = json!(10_000);
+    assert_eq!(post(partial).await.0, StatusCode::CONFLICT);
+
+    let mut void = capture.clone();
+    void["operation_id"] = json!("void-1");
+    void["type"] = json!("VOID");
+    let (captured, voided) = tokio::join!(post(capture.clone()), post(void.clone()));
+    let (winner, receipt, loser) = if captured.0 == StatusCode::CREATED {
+        (capture, captured.1, voided.0)
+    } else {
+        assert_eq!(voided.0, StatusCode::CREATED);
+        (void, voided.1, captured.0)
+    };
+    assert_eq!(loser, StatusCode::CONFLICT);
+    assert_eq!(post(winner).await, (StatusCode::OK, receipt));
+}

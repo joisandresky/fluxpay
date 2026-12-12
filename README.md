@@ -116,3 +116,19 @@ ID after committing the attempt, selected PSP, and job. If the worker cannot
 verify the charge result, its next lease looks up that ID at the original PSP.
 An ambiguous lookup, including a `404`, keeps the payment `PROCESSING` and
 schedules another lookup with a delay capped at 32 seconds.
+
+For manual capture, create the intent with `capture_mode: MANUAL` and enable
+the `CARD_TEST` + `MANUAL` capability on the simulator in `PSP_ROUTING_JSON`.
+The same `enqueue` command starts authorization. After the intent reaches
+`AUTHORIZED`, use one of these operator commands:
+
+```sh
+cargo run --locked -p fluxpay-api --bin provider-worker -- capture "$MERCHANT_ID" "$INTENT_ID"
+cargo run --locked -p fluxpay-api --bin provider-worker -- void "$MERCHANT_ID" "$INTENT_ID"
+cargo run --locked -p fluxpay-api --bin provider-worker -- expire "$MERCHANT_ID" "$INTENT_ID"
+```
+
+Capture uses the full authorized amount. Void requests cancellation and
+releases a live authorization. Expiry can be requested after the intent's
+deadline. If the provider's result is still unknown, the worker continues
+inquiry before completing the closure.
