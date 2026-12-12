@@ -2,6 +2,7 @@
 name = "fluxpay-api"
 version = "0.1.0"
 edition = "2024"
+default-run = "fluxpay-api"
 
 [dependencies]
 base64.workspace = true
@@ -25,3 +26,6 @@ ulid.workspace = true
 fluxpay-core.workspace = true
 fluxpay-telemetry.workspace = true
 fluxpay-infra.workspace = true
+
+[dev-dependencies]
+fluxpay-mock-psp = { path = "../mock-psp" }

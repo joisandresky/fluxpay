@@ -19,3 +19,4 @@ serde_json.workspace = true
 url = "2"
 base64.workspace = true
 ulid.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

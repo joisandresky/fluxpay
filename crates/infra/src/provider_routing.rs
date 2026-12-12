@@ -94,21 +94,21 @@ impl ProviderRouting {
             );
             provider.base_url = origin;
 
+            let token = resolve_token(&provider.token_env).filter(|token| {
+                token.len() >= 32 && token.bytes().all(|byte| byte.is_ascii_graphic())
+            });
             if provider.enabled {
                 ensure!(
                     !provider.capabilities.is_empty(),
                     "no capabilities configured for provider {id}"
                 );
-                let token = resolve_token(&provider.token_env)
-                    .filter(|token| {
-                        token.len() >= 32 && token.bytes().all(|byte| byte.is_ascii_graphic())
-                    })
-                    .with_context(|| {
-                        format!("missing or invalid service token for provider {id}")
-                    })?;
-
-                provider.service_token = token;
+                ensure!(
+                    token.is_some(),
+                    "missing or invalid service token for provider {id}"
+                );
             }
+
+            provider.service_token = token.unwrap_or_default();
         }
 
         routing
@@ -116,6 +116,12 @@ impl ProviderRouting {
             .sort_by(|a, b| (a.priority, a.id.as_str()).cmp(&(b.priority, b.id.as_str())));
 
         Ok(routing)
+    }
+
+    pub fn resolve_operation(&self, id: &str, origin: &str) -> Option<&ProviderConfig> {
+        self.providers.iter().find(|provider| {
+            provider.id == id && provider.base_url == origin && !provider.service_token.is_empty()
+        })
     }
 
     pub fn select(

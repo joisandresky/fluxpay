@@ -91,5 +91,27 @@ copy the `PSP_ROUTING_JSON` example into `.env` and uncomment it. Startup
 validates each enabled provider's HTTP(S) origin, capability list, and token
 reference. For a matching method and capture mode, the lowest numeric priority
 wins and ties are resolved by provider ID. Increment the configuration version
-when editing routing rules. The payment worker will use these rules when it
-creates durable provider operations.
+when editing routing rules. FluxPay records the matching rule when it enqueues
+a provider operation.
+
+### Run the provider worker
+
+With the mock PSP running and `PSP_ROUTING_JSON` configured, apply the FluxPay
+migrations and run the worker:
+
+```sh
+sqlx migrate run
+cargo run --locked -p fluxpay-api --bin provider-worker -- run
+```
+
+For local testing, create an automatic payment intent through the existing
+payment API, set `MERCHANT_ID` and `INTENT_ID` in your shell, then enqueue the charge:
+
+```sh
+cargo run --locked -p fluxpay-api --bin provider-worker -- enqueue "$MERCHANT_ID" "$INTENT_ID"
+```
+
+The enqueue command is for trusted sandbox operators. It prints the operation
+ID after committing the attempt, selected PSP, and job. The worker replays that
+ID at the original PSP when it has to recover a job. After five unsuccessful
+dispatch attempts, the job stops and the payment stays `PROCESSING`.
