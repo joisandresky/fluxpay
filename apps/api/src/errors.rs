@@ -364,6 +364,7 @@ impl From<CoreUsecaseError> for ApiError {
             }
             CoreUsecaseError::RepositoryError(CoreRepositoryError::NotFound) => Self::NotFound,
             CoreUsecaseError::InvalidWebhookEndpoint => Self::InvalidWebhookEndpoint,
+            CoreUsecaseError::InvalidQuery => Self::InvalidQuery,
             CoreUsecaseError::RepositoryError(CoreRepositoryError::Unexpected) => {
                 Self::InternalError
             }

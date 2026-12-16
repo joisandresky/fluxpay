@@ -42,6 +42,9 @@ pub enum CoreUsecaseError {
     #[error("invalid webhook endpoint")]
     InvalidWebhookEndpoint,
 
+    #[error("invalid query")]
+    InvalidQuery,
+
     #[error("invalid API key scopes")]
     InvalidApiKeyScopes,
 

@@ -1,5 +1,6 @@
 use fluxpay_core::application::errors::CoreRepositoryError;
 
+pub mod pg_analytics_repo;
 pub mod pg_api_key_repo;
 pub mod pg_checkout_repo;
 pub mod pg_ledger;

@@ -1,3 +1,4 @@
+pub mod analytics_repo;
 pub mod api_key_repo;
 pub mod checkout_repo;
 pub mod ledger_repo;

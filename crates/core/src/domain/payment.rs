@@ -239,3 +239,13 @@ impl PaymentAttemptStatus {
         }
     }
 }
+
+#[derive(Serialize)]
+pub struct PaymentDetail {
+    #[serde(flatten)]
+    pub payment: PaymentDetails,
+    pub attempts: Vec<crate::domain::ledger::PaymentAttemptView>,
+    pub refund_totals: crate::domain::ledger::RefundTotals,
+    pub refundable_amount: i64,
+    pub settlement_summary: Option<crate::domain::ledger::SettlementSummary>,
+}

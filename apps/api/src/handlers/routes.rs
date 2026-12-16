@@ -19,6 +19,7 @@ use ulid::Ulid;
 use crate::{
     errors::ApiError,
     handlers::{
+        analytics_handler::build_analytics_routes,
         api_key_handler::build_api_key_routes,
         checkout_handler::build_checkout_routes,
         ledger_handler::build_ledger_routes,
@@ -28,6 +29,7 @@ use crate::{
         payout_handler::build_payout_routes,
         provider_webhook_handler::build_provider_webhook_routes,
         refund_handler::build_refund_routes,
+        routing_handler::build_routing_routes,
         settlement_handler::build_settlement_routes,
         user_handler::{build_me_routes, build_user_routes},
         webhook_handler::build_webhook_routes,
@@ -60,7 +62,9 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
 
     Router::new()
         .merge(build_checkout_routes())
+        .merge(build_analytics_routes())
         .merge(build_ledger_routes())
+        .merge(build_routing_routes())
         .merge(build_provider_webhook_routes())
         .merge(build_webhook_routes())
         .nest("/api/v1/ops", build_ops_routes())

@@ -3,8 +3,8 @@ use crate::{
     domain::{
         api_key::ApiKey,
         payment::{
-            NewPaymentIntent, PaymentAttemptStatus, PaymentClosure, PaymentCreated, PaymentDetails,
-            PaymentFilters,
+            NewPaymentIntent, PaymentAttemptStatus, PaymentClosure, PaymentCreated, PaymentDetail,
+            PaymentDetails, PaymentFilters,
         },
     },
 };
@@ -37,6 +37,12 @@ pub trait PaymentRepository: Send + Sync {
         merchant_id: &str,
         id: &str,
     ) -> Result<Option<PaymentDetails>, CoreRepositoryError>;
+
+    async fn find_detail(
+        &self,
+        merchant_id: &str,
+        id: &str,
+    ) -> Result<Option<PaymentDetail>, CoreRepositoryError>;
 
     async fn list(
         &self,

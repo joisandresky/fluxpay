@@ -1,3 +1,4 @@
+pub mod analytics_handler;
 pub mod api_key_handler;
 pub mod checkout_handler;
 pub mod ledger_handler;
@@ -8,6 +9,7 @@ pub mod payout_handler;
 pub mod provider_webhook_handler;
 pub mod refund_handler;
 pub mod routes;
+pub mod routing_handler;
 pub mod settlement_handler;
 pub mod user_handler;
 pub mod webhook_handler;

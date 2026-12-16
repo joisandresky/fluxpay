@@ -12,8 +12,8 @@ use crate::{
     domain::{
         api_key::ApiKey,
         payment::{
-            CreatePayment, NewPaymentIntent, PaymentCreated, PaymentCursor, PaymentDetails,
-            PaymentFilters,
+            CreatePayment, NewPaymentIntent, PaymentCreated, PaymentCursor, PaymentDetail,
+            PaymentDetails, PaymentFilters,
         },
     },
 };
@@ -81,9 +81,9 @@ impl PaymentUsecase {
         &self,
         merchant_id: &str,
         id: &str,
-    ) -> Result<PaymentDetails, CoreUsecaseError> {
+    ) -> Result<PaymentDetail, CoreUsecaseError> {
         self.repository
-            .find(merchant_id, id)
+            .find_detail(merchant_id, id)
             .await?
             .ok_or(CoreUsecaseError::NotFound)
     }

@@ -1,3 +1,4 @@
+pub mod analytics;
 pub mod api_key;
 pub mod checkout;
 pub mod ledger;

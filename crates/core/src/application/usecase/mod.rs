@@ -1,3 +1,4 @@
+pub mod analytics_uc;
 pub mod api_key_uc;
 pub mod checkout_uc;
 pub mod ledger_uc;

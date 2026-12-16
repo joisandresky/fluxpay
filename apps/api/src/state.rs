@@ -2,21 +2,23 @@ use std::sync::Arc;
 
 use axum::http::HeaderValue;
 use fluxpay_core::application::usecase::{
-    api_key_uc::ApiKeyUsecase, checkout_uc::CheckoutUsecase, ledger_uc::LedgerUsecase,
-    merchant_uc::MerchantUsecase, ops_uc::OpsUsecase, payment_uc::PaymentUsecase,
-    payout_uc::PayoutUsecase, provider_inbox_uc::ProviderInboxUsecase, refund_uc::RefundUsecase,
-    settlement_uc::SettlementUsecase, user_uc::UserUsecase, webhook_uc::WebhookUsecase,
+    analytics_uc::AnalyticsUsecase, api_key_uc::ApiKeyUsecase, checkout_uc::CheckoutUsecase,
+    ledger_uc::LedgerUsecase, merchant_uc::MerchantUsecase, ops_uc::OpsUsecase,
+    payment_uc::PaymentUsecase, payout_uc::PayoutUsecase, provider_inbox_uc::ProviderInboxUsecase,
+    refund_uc::RefundUsecase, settlement_uc::SettlementUsecase, user_uc::UserUsecase,
+    webhook_uc::WebhookUsecase,
 };
 use fluxpay_infra::{
     provider_callbacks::PgProviderInbox,
     provider_routing::ProviderRouting,
     repositories::{
-        pg_api_key_repo::PgApiKeyRepository, pg_checkout_repo::PgCheckoutRepository,
-        pg_ledger::PgLedgerRepository, pg_merchant_repo::PgMerchantRepository,
-        pg_ops::PgOpsRepository, pg_payment_repo::PgPaymentRepository,
-        pg_payouts::PgPayoutRepository, pg_refunds::PgRefundRepository,
-        pg_session_repo::PgSessionRepository, pg_settlements::PgSettlementRepository,
-        pg_user_repo::PgUserRepository, pg_webhooks::PgWebhookRepository,
+        pg_analytics_repo::PgAnalyticsRepository, pg_api_key_repo::PgApiKeyRepository,
+        pg_checkout_repo::PgCheckoutRepository, pg_ledger::PgLedgerRepository,
+        pg_merchant_repo::PgMerchantRepository, pg_ops::PgOpsRepository,
+        pg_payment_repo::PgPaymentRepository, pg_payouts::PgPayoutRepository,
+        pg_refunds::PgRefundRepository, pg_session_repo::PgSessionRepository,
+        pg_settlements::PgSettlementRepository, pg_user_repo::PgUserRepository,
+        pg_webhooks::PgWebhookRepository,
     },
     security::{password_hashing::Argon2PasswordHasher, session::Sha256SessionTokenizer},
 };
@@ -39,6 +41,8 @@ pub struct AppState {
     pub webhook_uc: Arc<WebhookUsecase>,
     pub ops_uc: Arc<OpsUsecase>,
     pub inbox_uc: Arc<ProviderInboxUsecase>,
+    pub analytics_uc: Arc<AnalyticsUsecase>,
+    pub provider_routing: Arc<ProviderRouting>,
 }
 
 impl AppState {
@@ -138,11 +142,15 @@ impl AppState {
         ))));
         let inbox_uc = Arc::new(ProviderInboxUsecase::new(Arc::new(PgProviderInbox::new(
             db_pool.clone(),
-            routing,
+            routing.clone(),
+        ))));
+        let analytics_uc = Arc::new(AnalyticsUsecase::new(Arc::new(PgAnalyticsRepository::new(
+            db_pool.clone(),
         ))));
         let merchant_uc = Arc::new(MerchantUsecase::new(merchant_repo, user_repo));
 
         Self {
+            provider_routing: routing,
             app_env: app_env.to_owned(),
             trusted_origins,
             operator_token_hash,
@@ -158,6 +166,7 @@ impl AppState {
             webhook_uc,
             ops_uc,
             inbox_uc,
+            analytics_uc,
         }
     }
 }

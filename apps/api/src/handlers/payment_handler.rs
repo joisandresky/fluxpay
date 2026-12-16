@@ -8,7 +8,7 @@ use axum::{
     routing::get,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use fluxpay_core::domain::payment::{CreatePayment, PaymentCursor, PaymentDetails, PaymentFilters};
+use fluxpay_core::domain::payment::{CreatePayment, PaymentCursor, PaymentDetail, PaymentFilters};
 
 use crate::{
     dto::payment::{PaymentList, PaymentQuery},
@@ -48,7 +48,7 @@ async fn get_payment(
     State(state): State<Arc<AppState>>,
     PaymentReader(key): PaymentReader,
     Path(id): Path<String>,
-) -> Result<SuccessResponse<PaymentDetails>, ApiError> {
+) -> Result<SuccessResponse<PaymentDetail>, ApiError> {
     let payment = state.payment_uc.get(&key.merchant_id, &id).await?;
     Ok(SuccessResponse::new(payment))
 }

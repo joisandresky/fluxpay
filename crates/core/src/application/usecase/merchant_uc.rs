@@ -31,6 +31,17 @@ impl MerchantUsecase {
         }
     }
 
+    pub async fn member_role(
+        &self,
+        merchant_id: &str,
+        user_id: &str,
+    ) -> Result<Option<MerchantRole>, CoreUsecaseError> {
+        Ok(self
+            .merchant_repo
+            .get_member_role(merchant_id, user_id)
+            .await?)
+    }
+
     pub async fn list_memberships(
         &self,
         user_id: &str,

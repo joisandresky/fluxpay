@@ -3,10 +3,11 @@ use fluxpay_core::{
     application::{errors::CoreRepositoryError, ports::payment_repo::PaymentRepository},
     domain::{
         api_key::ApiKey,
+        ledger::{PaymentAttemptView, RefundTotals, SettlementSummary},
         payment::{
             INITIAL_PAYMENT_STATUS, INITIAL_PAYMENT_VERSION, NewPaymentIntent,
-            PaymentAttemptStatus, PaymentClosure, PaymentCreated, PaymentDetails, PaymentFilters,
-            PaymentStatus,
+            PaymentAttemptStatus, PaymentClosure, PaymentCreated, PaymentDetail, PaymentDetails,
+            PaymentFilters, PaymentStatus,
         },
     },
 };
@@ -302,6 +303,97 @@ impl PaymentRepository for PgPaymentRepository {
         .fetch_optional(&self.pool)
         .await
         .map_err(|error| map_sqlx_error(error, None))
+    }
+
+    async fn find_detail(
+        &self,
+        merchant_id: &str,
+        id: &str,
+    ) -> Result<Option<PaymentDetail>, CoreRepositoryError> {
+        let Some(payment) = self.find(merchant_id, id).await? else {
+            return Ok(None);
+        };
+
+        let attempts: Vec<(String, String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT id, status, created_at, updated_at
+             FROM payment_attempts WHERE payment_intent_id = $1
+             ORDER BY created_at, id",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| map_sqlx_error(error, None))?;
+        let attempts = attempts
+            .into_iter()
+            .map(|(id, status, created_at, updated_at)| PaymentAttemptView {
+                id,
+                status,
+                created_at,
+                updated_at,
+            })
+            .collect();
+
+        let (reserved, succeeded, failed): (i64, i64, i64) = sqlx::query_as(
+            "SELECT COALESCE(SUM(amount) FILTER (WHERE status IN ('REQUESTED', 'PROCESSING')), 0)::bigint,
+                    COALESCE(SUM(amount) FILTER (WHERE status = 'SUCCEEDED'), 0)::bigint,
+                    COALESCE(SUM(amount) FILTER (WHERE status = 'FAILED'), 0)::bigint
+             FROM refunds WHERE payment_intent_id = $1 AND merchant_id = $2",
+        )
+        .bind(id)
+        .bind(merchant_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|error| map_sqlx_error(error, None))?;
+
+        let allocation: Option<(String, i64, i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT settlement_state, gross_amount, refunded_before_settlement,
+                    settled_amount, fee_amount, net_amount
+             FROM capture_allocations
+             WHERE payment_intent_id = $1 AND merchant_id = $2",
+        )
+        .bind(id)
+        .bind(merchant_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| map_sqlx_error(error, None))?;
+
+        let refundable_amount = match &allocation {
+            Some((state, gross_amount, _, _, _, _)) if state == "PENDING" || state == "SETTLED" => {
+                let remaining =
+                    i128::from(*gross_amount) - i128::from(reserved) - i128::from(succeeded);
+                i64::try_from(remaining.max(0)).unwrap_or(0)
+            }
+            _ => 0,
+        };
+        let settlement_summary = allocation.map(
+            |(
+                settlement_state,
+                gross_amount,
+                refunded_before_settlement,
+                settled_amount,
+                fee_amount,
+                net_amount,
+            )| SettlementSummary {
+                settlement_state,
+                gross_amount,
+                refunded_before_settlement,
+                settled_amount,
+                fee_amount,
+                net_amount,
+            },
+        );
+
+        Ok(Some(PaymentDetail {
+            payment,
+            attempts,
+            refund_totals: RefundTotals {
+                reserved,
+                succeeded,
+                failed,
+            },
+            refundable_amount,
+            settlement_summary,
+        }))
     }
 
     async fn list(
