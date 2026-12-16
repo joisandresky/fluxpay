@@ -1,0 +1,8 @@
+:8080 {
+	encode zstd gzip
+	reverse_proxy host.docker.internal:8180 host.docker.internal:8181 {
+		lb_policy round_robin
+		health_uri /health
+		health_interval 5s
+	}
+}
