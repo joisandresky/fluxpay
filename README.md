@@ -235,3 +235,27 @@ state or edits the ledger.
 
 See `examples/merchant/README.md` for the sample signed webhook consumer with
 SQLite deduplication.
+
+
+## Web dashboard (M09)
+
+A SvelteKit + TypeScript dashboard lives in `web/`. It uses shadcn-svelte components with the Hallmark custom **Fresh Neobrutalism** theme (mint paper, forest ink, electric mint primary, clementine accent). The dashboard covers auth/onboarding, overview analytics, payments list/detail/timeline, refunds, balances, ledger with CSV export, settlements, payouts, API keys, team, webhooks/delivery history/replay, read-only routing, and the operator console (`/ops/*`).
+
+```sh
+cd web
+npm install
+npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+Default proxy target is `API_BASE_URL=http://127.0.0.1:8080`. Set `CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173` on the Rust API so session mutations pass Origin/CSRF checks through the same-origin web proxy. Set `WEB_SESSION_SECRET` for operator session cookie encryption. Merchant routes use the API session cookie plus a server-validated active merchant context; owner mutations and webhook/team settings are server-enforced, viewers are read-only. Operator routes require the separate operator token validated server-side and stored in an encrypted HttpOnly cookie; operator API calls are proxied with the token injected server-side.
+
+Payment creation remains through the scoped merchant API key or sample shop; dashboard payment creation is deferred post-M09. See `web/README.md` for routes, scripts, tests and architecture details.
+
+Run frontend checks and tests:
+
+```sh
+cd web
+npm run check
+npm run test:unit -- --run
+npm run test:e2e
+```
