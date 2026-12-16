@@ -1,4 +1,4 @@
-.PHONY: dev new-lib new-bin
+.PHONY: dev dev-all new-lib new-bin
 
 dev:
 	@cargo watch -q -c -x "run -p fluxpay-api"
@@ -20,3 +20,6 @@ new-bin:
 		exit 1; \
 	fi; \
 	cargo new --bin --vcs none --name "fluxpay-$$name" "apps/$$name"
+
+dev-all:
+	@./scripts/dev-up.sh

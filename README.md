@@ -2,6 +2,16 @@
 
 FluxPay is a self-hosted payment orchestration sandbox built with Rust and PostgreSQL. The API supports account registration, sessions, merchant memberships, and scoped API keys. Payment flows are still in development.
 
+## One-command local sandbox
+
+With the host PostgreSQL from `.env` running, start the complete sandbox (migrations, mock PSP A/B, API, worker, sample webhook consumer, seeded accounts/merchant/API key/webhook endpoint/demo payment, and the SvelteKit dashboard):
+
+```sh
+make dev-all
+```
+
+The command prints the dashboard URL, operator console URL, demo credentials, API key, webhook secret and a demo checkout URL. Credentials are also saved at `/tmp/fluxpay-local/credentials.env` and logs at `/tmp/fluxpay-local/logs`. Press `Ctrl+C` to stop every process. See `web/README.md` for web-only development.
+
 ## Run locally
 
 Install Rust, Docker Compose, and the SQLx CLI. From the repository root, start PostgreSQL:
