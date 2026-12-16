@@ -1,0 +1,180 @@
+{
+    "metrics": {
+        "http_req_duration": {
+            "max": 41.97,
+            "avg": 14.133480793060718,
+            "min": 0.979,
+            "med": 15.089,
+            "p(90)": 24.1344,
+            "p(95)": 28.193899999999996,
+            "p(99)": 39.207300000000004
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 807,
+            "value": 0
+        },
+        "fluxpay_workflow_failed": {
+            "passes": 0,
+            "fails": 36,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0
+        },
+        "http_reqs": {
+            "count": 807,
+            "rate": 48.09395663975212
+        },
+        "http_req_blocked": {
+            "p(95)": 0.029,
+            "p(99)": 0.05187999999999998,
+            "max": 0.765,
+            "avg": 0.015965303593556305,
+            "min": 0.001,
+            "med": 0.008,
+            "p(90)": 0.026
+        },
+        "checks": {
+            "passes": 108,
+            "fails": 0,
+            "value": 1
+        },
+        "data_sent": {
+            "rate": 11172.10097585439,
+            "count": 187464
+        },
+        "http_req_duration{expected_response:true}": {
+            "avg": 14.133480793060718,
+            "min": 0.979,
+            "med": 15.089,
+            "p(90)": 24.1344,
+            "p(95)": 28.193899999999996,
+            "p(99)": 39.207300000000004,
+            "max": 41.97
+        },
+        "fluxpay_workflows_completed": {
+            "count": 36,
+            "rate": 2.1454553147844813
+        },
+        "data_received": {
+            "count": 677203,
+            "rate": 40358.577098277645
+        },
+        "http_req_tls_handshaking": {
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 0,
+            "max": 0
+        },
+        "iteration_duration": {
+            "med": 2156.4487289999997,
+            "p(90)": 5281.141312,
+            "p(95)": 5446.91935425,
+            "p(99)": 6610.92875415,
+            "max": 7237.321917,
+            "avg": 2290.132832166666,
+            "min": 115.485292
+        },
+        "http_req_sending": {
+            "p(90)": 0.073,
+            "p(95)": 0.12779999999999986,
+            "p(99)": 0.5536799999999998,
+            "max": 6.333,
+            "avg": 0.05885749690210664,
+            "min": 0.004,
+            "med": 0.024
+        },
+        "iterations": {
+            "count": 36,
+            "rate": 2.1454553147844813
+        },
+        "http_req_waiting": {
+            "p(90)": 23.9238,
+            "p(95)": 28.099399999999996,
+            "p(99)": 38.762,
+            "max": 41.88,
+            "avg": 13.97863692688973,
+            "min": 0.95,
+            "med": 14.922
+        },
+        "http_req_receiving": {
+            "min": 0.015,
+            "med": 0.058,
+            "p(90)": 0.181,
+            "p(95)": 0.2287,
+            "p(99)": 0.39794,
+            "max": 4.089,
+            "avg": 0.09598636926889713
+        },
+        "vus_max": {
+            "max": 5,
+            "value": 5,
+            "min": 5
+        },
+        "fluxpay_workflow_duration_ms": {
+            "p(90)": 5281.5,
+            "p(95)": 5446.25,
+            "p(99)": 6610.499999999999,
+            "max": 7237,
+            "avg": 2289.8888888888887,
+            "min": 115,
+            "med": 2156
+        },
+        "fluxpay_confirm_to_succeeded_ms": {
+            "med": 2140,
+            "p(90)": 5273,
+            "p(95)": 5434,
+            "p(99)": 6600.749999999999,
+            "max": 7229,
+            "avg": 2272.972222222222,
+            "min": 107
+        },
+        "vus": {
+            "value": 4,
+            "min": 4,
+            "max": 5
+        },
+        "http_req_connecting": {
+            "p(99)": 0,
+            "max": 0.407,
+            "avg": 0.0023035935563816604,
+            "min": 0,
+            "med": 0,
+            "p(90)": 0,
+            "p(95)": 0
+        }
+    },
+    "root_group": {
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+                "create 201": {
+                    "passes": 36,
+                    "fails": 0,
+                    "name": "create 201",
+                    "path": "::create 201",
+                    "id": "156654209db568811cc0f7da2d599478"
+                },
+                "confirm 202": {
+                    "name": "confirm 202",
+                    "path": "::confirm 202",
+                    "id": "ca76a73a2f526dd091d36ce9a4a9792b",
+                    "passes": 36,
+                    "fails": 0
+                },
+                "final status SUCCEEDED": {
+                    "name": "final status SUCCEEDED",
+                    "path": "::final status SUCCEEDED",
+                    "id": "afcb2d9739d368d12aa1bf9550635b2a",
+                    "passes": 36,
+                    "fails": 0
+                }
+            },
+        "name": ""
+    }
+}

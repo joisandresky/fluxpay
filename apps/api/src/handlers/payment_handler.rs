@@ -5,10 +5,17 @@ use axum::{
     extract::{Path, Query, State, rejection::QueryRejection},
     http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use fluxpay_core::domain::payment::{CreatePayment, PaymentCursor, PaymentDetail, PaymentFilters};
+use fluxpay_core::{
+    application::errors::CoreRepositoryError,
+    domain::payment::{
+        CreatePayment, PaymentClosure, PaymentCursor, PaymentDetail, PaymentFilters,
+    },
+};
+use fluxpay_infra::repositories::pg_provider_jobs::EnqueuePaymentError;
+use serde::Serialize;
 
 use crate::{
     dto::payment::{PaymentList, PaymentQuery},
@@ -25,6 +32,8 @@ pub fn build_payment_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(list_payments).post(create_payment))
         .route("/{id}", get(get_payment))
+        .route("/{id}/capture", post(capture_payment))
+        .route("/{id}/cancel", post(cancel_payment))
         .route(
             "/{id}/refunds",
             axum::routing::post(crate::handlers::refund_handler::create_refund),
@@ -42,6 +51,76 @@ pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<&str, ApiError> {
         return Err(ApiError::InvalidIdempotencyKey);
     }
     Ok(value)
+}
+
+#[derive(Serialize)]
+struct PaymentActionResult {
+    payment_id: String,
+    status: String,
+    operation_id: Option<String>,
+}
+
+fn map_action_error(error: EnqueuePaymentError) -> ApiError {
+    match error {
+        EnqueuePaymentError::NotFound => ApiError::NotFound,
+        EnqueuePaymentError::UnsupportedCaptureMode
+        | EnqueuePaymentError::Repository(CoreRepositoryError::Conflict)
+        | EnqueuePaymentError::Repository(CoreRepositoryError::StateConflict) => {
+            ApiError::StateConflict
+        }
+        EnqueuePaymentError::NoProvider
+        | EnqueuePaymentError::Repository(CoreRepositoryError::Unavailable) => {
+            ApiError::Unavailable
+        }
+        EnqueuePaymentError::Repository(_) => ApiError::InternalError,
+    }
+}
+
+async fn capture_payment(
+    State(state): State<Arc<AppState>>,
+    PaymentWriter(key): PaymentWriter,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, SuccessResponse<PaymentActionResult>), ApiError> {
+    let operation_id = state
+        .provider_jobs
+        .enqueue_capture(&key.merchant_id, &id)
+        .await
+        .map_err(map_action_error)?;
+    let payment = state.payment_uc.get(&key.merchant_id, &id).await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        SuccessResponse::new(PaymentActionResult {
+            payment_id: id,
+            status: payment.payment.status,
+            operation_id: Some(operation_id),
+        }),
+    ))
+}
+
+async fn cancel_payment(
+    State(state): State<Arc<AppState>>,
+    PaymentWriter(key): PaymentWriter,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, SuccessResponse<PaymentActionResult>), ApiError> {
+    let operation_id = state
+        .provider_jobs
+        .close_payment(&key.merchant_id, &id, PaymentClosure::Cancel)
+        .await
+        .map_err(map_action_error)?;
+    let payment = state.payment_uc.get(&key.merchant_id, &id).await?;
+    let status_code = if operation_id.is_some() {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
+    Ok((
+        status_code,
+        SuccessResponse::new(PaymentActionResult {
+            payment_id: id,
+            status: payment.payment.status,
+            operation_id,
+        }),
+    ))
 }
 
 async fn get_payment(

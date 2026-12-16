@@ -7,7 +7,7 @@ use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    dotenvy::dotenv()?;
+    dotenvy::dotenv().ok();
 
     let api_config = ApiConfig::init_from_env().context("failed to load config")?;
     let cors_origins = api_config.cors_origins()?;
@@ -27,7 +27,14 @@ async fn main() -> anyhow::Result<()> {
     // fluxpay_infra::db::postgres::migrate(&db_pool).await?;
     // tracing::info!("Migration Done");
 
-    let address = format!("127.0.0.1:{}", api_config.app_port);
+    if std::env::args().any(|arg| arg == "migrate") {
+        fluxpay_infra::db::postgres::migrate(&db_pool).await?;
+        tracing::info!("database migrations applied");
+        db_pool.close().await;
+        return Ok(());
+    }
+
+    let address = format!("{}:{}", api_config.app_host, api_config.app_port);
     let listener = TcpListener::bind(&address).await?;
 
     let routes = build_routes(cors_origins.clone());

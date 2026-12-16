@@ -16,9 +16,9 @@ use fluxpay_infra::{
         pg_checkout_repo::PgCheckoutRepository, pg_ledger::PgLedgerRepository,
         pg_merchant_repo::PgMerchantRepository, pg_ops::PgOpsRepository,
         pg_payment_repo::PgPaymentRepository, pg_payouts::PgPayoutRepository,
-        pg_refunds::PgRefundRepository, pg_session_repo::PgSessionRepository,
-        pg_settlements::PgSettlementRepository, pg_user_repo::PgUserRepository,
-        pg_webhooks::PgWebhookRepository,
+        pg_provider_jobs::PgProviderJobs, pg_refunds::PgRefundRepository,
+        pg_session_repo::PgSessionRepository, pg_settlements::PgSettlementRepository,
+        pg_user_repo::PgUserRepository, pg_webhooks::PgWebhookRepository,
     },
     security::{password_hashing::Argon2PasswordHasher, session::Sha256SessionTokenizer},
 };
@@ -26,6 +26,7 @@ use sqlx::PgPool;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub db_pool: PgPool,
     pub app_env: String,
     pub trusted_origins: Vec<HeaderValue>,
     pub operator_token_hash: Option<[u8; 32]>,
@@ -43,6 +44,7 @@ pub struct AppState {
     pub inbox_uc: Arc<ProviderInboxUsecase>,
     pub analytics_uc: Arc<AnalyticsUsecase>,
     pub provider_routing: Arc<ProviderRouting>,
+    pub provider_jobs: Arc<PgProviderJobs>,
 }
 
 impl AppState {
@@ -150,7 +152,9 @@ impl AppState {
         let merchant_uc = Arc::new(MerchantUsecase::new(merchant_repo, user_repo));
 
         Self {
+            db_pool: db_pool.clone(),
             provider_routing: routing,
+            provider_jobs: Arc::new(PgProviderJobs::new(db_pool.clone())),
             app_env: app_env.to_owned(),
             trusted_origins,
             operator_token_hash,

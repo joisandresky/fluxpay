@@ -144,7 +144,7 @@ for (const endpoint of existingEndpoints.body?.data ?? []) {
 }
 const endpointResult = await api(`/api/v1/webhook-endpoints?merchant_id=${merchantId}`, {
 	method: 'POST',
-	body: { url: 'http://127.0.0.1:9090/webhook', event_types: ALL_EVENTS },
+	body: { url: process.env.WEBHOOK_RECEIVER_URL || 'http://127.0.0.1:9090/webhook', event_types: ALL_EVENTS },
 	headers: { Origin: WEB_ORIGIN }
 });
 if (endpointResult.status !== 201) {
@@ -176,7 +176,7 @@ const credentials = {
 	MERCHANT_ID: merchantId,
 	MERCHANT_NAME: merchant.merchant_name,
 	API_KEY: apiToken,
-	WEBHOOK_URL: 'http://127.0.0.1:9090/webhook',
+	WEBHOOK_URL: process.env.WEBHOOK_RECEIVER_URL || 'http://127.0.0.1:9090/webhook',
 	WEBHOOK_SECRET: webhookSecret,
 	OPERATOR_TOKEN: operatorToken,
 	DEMO_PAYMENT_ID: payment?.id || '',

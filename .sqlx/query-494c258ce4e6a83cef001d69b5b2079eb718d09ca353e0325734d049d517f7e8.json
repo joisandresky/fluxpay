@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO merchant_memberships (merchant_id, user_id, role)\n            SELECT m.id, target.id, 'viewer'\n            FROM merchants AS m\n            JOIN merchant_memberships AS actor ON actor.merchant_id = m.id\n            JOIN users AS actor_user ON actor_user.id = actor.user_id\n            JOIN users AS target ON target.id = $3\n            WHERE m.id = $1\n              AND actor.user_id = $2\n              AND actor.role = 'owner'\n              AND m.deleted_at IS NULL\n              AND actor_user.deleted_at IS NULL\n              AND target.deleted_at IS NULL\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "494c258ce4e6a83cef001d69b5b2079eb718d09ca353e0325734d049d517f7e8"
+}

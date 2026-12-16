@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SECRET = os.environ.get("FLUXPAY_WEBHOOK_SECRET", "").encode()
 PORT = int(os.environ.get("PORT", "9090"))
+HOST = os.environ.get("HOST", "127.0.0.1")
 DB_PATH = os.environ.get("WEBHOOK_DB", "webhook_events.sqlite3")
 TOLERANCE_SECONDS = 300
 
@@ -102,6 +103,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     init_db()
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"FluxPay sample webhook consumer listening on http://127.0.0.1:{PORT}/webhook")
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"FluxPay sample webhook consumer listening on http://{HOST}:{PORT}/webhook")
     server.serve_forever()

@@ -86,3 +86,31 @@ curl -s http://127.0.0.1:9091/metrics | grep -E 'fluxpay_queue|fluxpay_jobs|flux
 ## Target comparison
 
 PRD PERF-01 targets are experiments, not guarantees. On this local profile, the create-intent p99 target (`<=25 ms`) was met for all measured runs (7.96–22.16 ms p99) and the 1,000 durable creates/s stress target was exceeded ~2× on one API/one worker (2,045–2,132 TPS observed). This is a closed-loop localhost measurement on a single laptop; it is not a production claim. Queue lag, full workflow throughput and multi-instance proxy throughput remain explicitly bounded/measured gaps to revisit after M10-44/45 and during M11.
+
+## M11 Compose multi-instance proxy and payment workflow profiles (2026-12-16)
+
+Environment addition: Docker Compose stack on the same Apple M1 Pro / 16 GiB host — PostgreSQL 17 containers, 2 API containers, 2 worker containers, 2 mock PSP containers with separate PostgreSQL databases, Caddy proxy (`http://127.0.0.1:8088` round-robin to API 1/2), seeded tenant, webhook consumer and SvelteKit web. k6 v0.57.0 runs on the host through Caddy. Raw summaries: `benchmarks/results/k6-compose-proxy-10vu-20s.json` and `benchmarks/results/k6-compose-workflow-5vu-15s.json`.
+
+### Create-intent through Caddy to two API instances (10 VUs · 20 s)
+
+| Requests | Achieved TPS | p50 | p90 | p95 | p99 | max | Errors | Checks |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 26,628 | 1,331.03 | 6.86 ms | 10.79 ms | 12.32 ms | 17.01 ms | 60.01 ms | 0% | 26,628/26,628 |
+
+All 9 invariant checks in `benchmarks/verify_invariants.sql` reported 0 violations against the Compose database after this run. The lower TPS vs. the single-process host baseline (2,045 TPS) reflects Docker Desktop container networking plus two API/worker containers sharing the same laptop and the Caddy hop; it still exceeds the 1,000 creates/s target.
+
+### Completed payment workflow (5 VUs · 15 s closed-loop, create → checkout confirm CARD_TEST → poll SUCCEEDED)
+
+| Completed workflows | Workflow TPS | Create→SUCCEEDED p50 | p90 | p95 | p99 | max | Failed | HTTP checks |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 36 | 2.15 | 2.15 s | 5.28 s | 5.44 s | 6.61 s | 7.23 s | 0% | 108/108 |
+
+`fluxpay_confirm_to_succeeded_ms` p50 2.14 s, p95 5.43 s, p99 6.60 s; 807 HTTP requests, 0 failed. This is a closed-loop 5-VU run where each virtual user waits for provider confirmation before starting the next payment, so throughput is concurrency-limited (roughly 5 / 2.3 s), not the completion ceiling. It reports completed-payment throughput and confirm-to-ledger latency honestly; a high-VU saturation profile for completed workflows was not run.
+
+## Updated target comparison
+
+- Durable create-intent TPS: **met** (1,331 TPS through Compose/Caddy with 2 APIs; up to ~2,068 TPS single-host). Target 1,000/s.
+- Create-intent p99 ≤25 ms: **met** on local measurements (8.06–22.16 ms single-host; 17.01 ms Compose proxy).
+- Primary GET p99 ≤25 ms and inbox-commit→event-application p99 ≤50 ms: **not separately benchmarked**; workflow GET/poll aggregate p99 is 39.2 ms across create/confirm/poll HTTP requests and is not a substitute. Documented gap.
+- Completed payment workflow throughput: reported at 2.15 workflows/s for 5 closed-loop VUs (confirm-to-succeeded p99 6.6 s); saturation ceiling not measured. Documented gap.
+- Queue lag, CPU/RAM and storage: recorded in the M10 section and `benchmarks/PROFILING.md`; multi-worker queue sharing is covered by tests and Compose runs.

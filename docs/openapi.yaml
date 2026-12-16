@@ -1,0 +1,710 @@
+openapi: 3.1.0
+info:
+  title: FluxPay Sandbox API
+  version: 1.0.0
+  description: |
+    Sandbox payment orchestration API. All money is simulated. Amounts are whole IDR integers.
+    Merchant API requests use a scoped Bearer API key or the dashboard session cookie plus the
+    `merchant_id` query parameter. Operator routes use a separate operator Bearer token.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local FluxPay API
+tags:
+  - name: Health
+  - name: Auth
+  - name: Merchants
+  - name: API Keys
+  - name: Payments
+  - name: Checkout
+  - name: Refunds
+  - name: Ledger
+  - name: Settlements
+  - name: Payouts
+  - name: Webhooks
+  - name: Provider Callbacks
+  - name: Analytics
+  - name: Routing
+  - name: Operator
+security:
+  - merchantApiKey: []
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness check
+      security: []
+      responses:
+        '200':
+          description: Service is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+  /ready:
+    get:
+      tags: [Health]
+      summary: Readiness check (database ping)
+      security: []
+      responses:
+        '200': { description: Database reachable }
+        '503': { description: Authoritative database unavailable }
+  /metrics:
+    get:
+      tags: [Health]
+      summary: Prometheus metrics
+      security: []
+      responses:
+        '200':
+          description: Prometheus text exposition
+          content:
+            text/plain:
+              schema:
+                type: string
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+      responses:
+        '201': { description: Account created, content: { application/json: { schema: { $ref: '#/components/schemas/EnvelopeAccount' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Login and set session cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: Signed in and Set-Cookie returned }
+        '401': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout and revoke session
+      parameters: [{ $ref: '#/components/parameters/OriginHeader' }]
+      responses:
+        '204': { description: Session revoked and cookie cleared }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/me:
+    get:
+      tags: [Auth]
+      summary: Current account and memberships
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }]
+      responses:
+        '200': { description: Account with memberships }
+        '401': { $ref: '#/components/responses/Error' }
+  /api/v1/merchants:
+    post:
+      tags: [Merchants]
+      summary: Create merchant with owner membership
+      parameters: [{ $ref: '#/components/parameters/OriginHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                address: { type: string }
+                phone_number: { type: string, maxLength: 50 }
+                website: { type: string }
+      responses:
+        '201': { description: Merchant created }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/merchants/{id}:
+    get:
+      tags: [Merchants]
+      summary: Read merchant
+      parameters: [{ $ref: '#/components/parameters/MerchantPathId' }]
+      responses:
+        '200': { description: Merchant }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/merchants/{id}/members:
+    get:
+      tags: [Merchants]
+      summary: List merchant members (owner only)
+      parameters: [{ $ref: '#/components/parameters/MerchantPathId' }]
+      responses:
+        '200': { description: Members }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Merchants]
+      summary: Add existing account as viewer
+      parameters: [{ $ref: '#/components/parameters/MerchantPathId' }, { $ref: '#/components/parameters/OriginHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '201': { description: Viewer added }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/merchants/{id}/members/{user_id}:
+    delete:
+      tags: [Merchants]
+      summary: Remove viewer (owner only)
+      parameters: [{ $ref: '#/components/parameters/MerchantPathId' }, { name: user_id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/OriginHeader' }]
+      responses:
+        '204': { description: Viewer removed }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/api-keys:
+    get:
+      tags: [API Keys]
+      summary: List merchant API keys
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQueryRequired' }]
+      responses:
+        '200': { description: Key metadata }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [API Keys]
+      summary: Create API key (token shown once)
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQueryRequired' }, { $ref: '#/components/parameters/OriginHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scopes]
+              properties:
+                scopes:
+                  type: array
+                  items:
+                    type: string
+                    enum: [payments:read, payments:write, refunds:read, refunds:write, balances:read, payouts:read, payouts:write, webhooks:manage]
+      responses:
+        '201': { description: Key metadata plus one-time token }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/api-keys/{id}:
+    delete:
+      tags: [API Keys]
+      summary: Revoke API key
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/MerchantIdQueryRequired' }, { $ref: '#/components/parameters/OriginHeader' }]
+      responses:
+        '204': { description: Revoked }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/payments:
+    get:
+      tags: [Payments]
+      summary: List payment intents
+      parameters:
+        - { $ref: '#/components/parameters/MerchantIdQuery' }
+        - { name: status, in: query, schema: { type: string, enum: [REQUIRES_PAYMENT, PROCESSING, AUTHORIZED, SUCCEEDED, CANCELED, EXPIRED] } }
+        - { name: order_ref, in: query, schema: { type: string } }
+        - { name: created_from, in: query, schema: { type: string, format: date-time } }
+        - { name: created_before, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        '200': { description: Cursor page of payments }
+        '400': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Payments]
+      summary: Create payment intent and checkout link (Bearer API key only)
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePayment' }
+      responses:
+        '201': { description: Created or replayed durable response, content: { application/json: { schema: { $ref: '#/components/schemas/PaymentCreatedEnvelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/payments/{id}:
+    get:
+      tags: [Payments]
+      summary: Payment detail with attempts, refund totals and settlement summary
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/MerchantIdQuery' }]
+      responses:
+        '200': { description: Payment detail }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/payments/{id}/capture:
+    post:
+      tags: [Payments]
+      summary: Capture a confirmed manual authorization (Bearer payments:write API key only)
+      security:
+        - merchantApiKey: []
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '202': { description: Capture accepted and queued; 202 is not provider-confirmed success, poll payment GET }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/payments/{id}/cancel:
+    post:
+      tags: [Payments]
+      summary: Cancel/void a payment (Bearer payments:write API key only)
+      security:
+        - merchantApiKey: []
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Immediately canceled with no provider operation required }
+        '202': { description: Cancellation/void requested; pending until provider confirmation }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/payments/{id}/refunds:
+    post:
+      tags: [Refunds]
+      summary: Reserve and request a refund
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/MerchantIdQuery' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/OriginHeaderOptional' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                amount: { type: integer, minimum: 1, maximum: 1000000000 }
+                reason: { type: string, maxLength: 255 }
+      responses:
+        '202': { description: Refund accepted or replayed }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/checkout/{token}:
+    get:
+      tags: [Checkout]
+      summary: Public checkout context
+      security: []
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Minimal public payment context }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/checkout/{token}/status:
+    get:
+      tags: [Checkout]
+      summary: Public checkout status
+      security: []
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Public status }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/checkout/{token}/confirm:
+    post:
+      tags: [Checkout]
+      summary: Start one payment attempt
+      security: []
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                method: { type: string, enum: [CARD_TEST, VA_TEST, QR_TEST] }
+      responses:
+        '202': { description: Attempt accepted (PROCESSING) }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/checkout/{token}/qr:
+    get:
+      tags: [Checkout]
+      summary: Sandbox QR SVG for QR_TEST
+      security: []
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: SVG sandbox QR }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/refunds:
+    get:
+      tags: [Refunds]
+      summary: List refunds
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }, { name: payment_id, in: query, schema: { type: string } }]
+      responses:
+        '200': { description: Refund list }
+  /api/v1/refunds/{id}:
+    get:
+      tags: [Refunds]
+      summary: Refund detail
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/MerchantIdQuery' }]
+      responses:
+        '200': { description: Refund }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/balances:
+    get:
+      tags: [Ledger]
+      summary: Merchant balance buckets
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }]
+      responses:
+        '200': { description: Balance summary }
+  /api/v1/ledger:
+    get:
+      tags: [Ledger]
+      summary: Merchant ledger entries
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }, { name: from, in: query, schema: { type: string, format: date-time } }, { name: before, in: query, schema: { type: string, format: date-time } }, { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000 } }]
+      responses:
+        '200': { description: Ledger entries }
+  /api/v1/ledger/export:
+    get:
+      tags: [Ledger]
+      summary: Export ledger CSV (formula-safe cells)
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }, { name: from, in: query, schema: { type: string, format: date-time } }, { name: before, in: query, schema: { type: string, format: date-time } }]
+      responses:
+        '200': { description: CSV export, content: { text/csv: { schema: { type: string } } } }
+  /api/v1/settlements:
+    get:
+      tags: [Settlements]
+      summary: List settlements
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }]
+      responses:
+        '200': { description: Settlement list }
+  /api/v1/settlements/{id}:
+    get:
+      tags: [Settlements]
+      summary: Settlement detail with items
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/MerchantIdQuery' }]
+      responses:
+        '200': { description: Settlement detail }
+  /api/v1/payouts:
+    get:
+      tags: [Payouts]
+      summary: List payouts
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }]
+      responses:
+        '200': { description: Payout list }
+    post:
+      tags: [Payouts]
+      summary: Reserve and request payout
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/OriginHeaderOptional' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                amount: { type: integer, minimum: 1, maximum: 1000000000 }
+      responses:
+        '202': { description: Payout accepted }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/payouts/{id}:
+    get:
+      tags: [Payouts]
+      summary: Payout detail
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/MerchantIdQuery' }]
+      responses:
+        '200': { description: Payout }
+  /api/v1/analytics:
+    get:
+      tags: [Analytics]
+      summary: Merchant analytics cohort and UTC day buckets
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }, { name: from, in: query, schema: { type: string, format: date-time } }, { name: before, in: query, schema: { type: string, format: date-time } }, { name: bucket, in: query, schema: { type: string, enum: [day], default: day } }]
+      responses:
+        '200': { description: Analytics summary with as_of and success rate denominator }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/v1/routing:
+    get:
+      tags: [Routing]
+      summary: Read-only sanitized provider routing
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }]
+      responses:
+        '200': { description: Provider priority and capabilities }
+  /api/v1/webhook-endpoints:
+    get:
+      tags: [Webhooks]
+      summary: List merchant webhook endpoints
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }]
+      responses:
+        '200': { description: Endpoint list without secrets }
+    post:
+      tags: [Webhooks]
+      summary: Create endpoint and reveal signing secret once
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }, { $ref: '#/components/parameters/OriginHeaderOptional' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, event_types]
+              properties:
+                url: { type: string }
+                event_types: { type: array, items: { type: string } }
+      responses:
+        '201': { description: Endpoint plus one-time secret }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/v1/webhook-endpoints/{id}:
+    patch:
+      tags: [Webhooks]
+      summary: Update endpoint
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/MerchantIdQuery' }, { $ref: '#/components/parameters/OriginHeaderOptional' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url: { type: string }
+                event_types: { type: array, items: { type: string } }
+                enabled: { type: boolean }
+      responses:
+        '200': { description: Updated endpoint }
+    delete:
+      tags: [Webhooks]
+      summary: Disable endpoint
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/MerchantIdQuery' }, { $ref: '#/components/parameters/OriginHeaderOptional' }]
+      responses:
+        '204': { description: Disabled }
+  /api/v1/webhook-endpoints/{id}/rotate-secret:
+    post:
+      tags: [Webhooks]
+      summary: Rotate signing secret (revealed once)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/MerchantIdQuery' }, { $ref: '#/components/parameters/OriginHeaderOptional' }]
+      responses:
+        '200': { description: New secret }
+  /api/v1/webhook-deliveries:
+    get:
+      tags: [Webhooks]
+      summary: List delivery attempts/history
+      parameters: [{ $ref: '#/components/parameters/MerchantIdQuery' }, { name: endpoint_id, in: query, schema: { type: string } }, { name: event_type, in: query, schema: { type: string } }]
+      responses:
+        '200': { description: Delivery list }
+  /api/v1/webhook-deliveries/{id}:
+    get:
+      tags: [Webhooks]
+      summary: Delivery detail and attempt history
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/MerchantIdQuery' }]
+      responses:
+        '200': { description: Delivery and attempts }
+  /api/v1/webhook-deliveries/{id}/replay:
+    post:
+      tags: [Webhooks]
+      summary: Replay logical delivery event
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { $ref: '#/components/parameters/MerchantIdQuery' }, { $ref: '#/components/parameters/OriginHeaderOptional' }]
+      responses:
+        '202': { description: Replay queued }
+  /api/v1/provider-webhooks/{provider}:
+    post:
+      tags: [Provider Callbacks]
+      summary: Signed provider callback inbox
+      security: []
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string } }
+        - { name: X-PSP-Timestamp, in: header, required: true, schema: { type: string } }
+        - { name: X-PSP-Signature, in: header, required: true, schema: { type: string, description: 'v1=<hex HMAC-SHA256(secret, timestamp + "." + raw_body)>' } }
+        - { name: X-PSP-Event-Id, in: header, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Identical duplicate accepted without new work }
+        '202': { description: Durable inbox accepted or conflicting event quarantined }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/ops/providers:
+    get:
+      tags: [Operator]
+      summary: List configured providers
+      responses:
+        '200': { description: Providers (no secrets) }
+        '401': { $ref: '#/components/responses/Error' }
+  /api/v1/ops/providers/{id}/faults:
+    post:
+      tags: [Operator]
+      summary: Configure deterministic provider fault
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scenario]
+              properties:
+                scenario: { type: string, enum: [OUTAGE, LOST_RESPONSE, DECLINE, FAIL_OPERATION, MISSING_CALLBACK, DUPLICATE_CALLBACK, DELAY] }
+                operation_id: { type: string }
+                count: { type: integer, minimum: 1, maximum: 100 }
+                delay_ms: { type: integer, minimum: 0, maximum: 60000 }
+      responses:
+        '201': { description: Fault queued }
+  /api/v1/ops/jobs:
+    get:
+      tags: [Operator]
+      summary: List provider and durable jobs
+      responses:
+        '200': { description: Job queues }
+  /api/v1/ops/jobs/{id}/replay:
+    post:
+      tags: [Operator]
+      summary: Replay provider or durable job safely
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '202': { description: Replay queued }
+  /api/v1/ops/reconciliation:
+    get:
+      tags: [Operator]
+      summary: List reconciliation cases
+      responses:
+        '200': { description: Cases with evidence }
+  /api/v1/ops/reconciliation/{id}/recheck:
+    post:
+      tags: [Operator]
+      summary: Refresh provider evidence for a case
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Updated case (INVESTIGATING) }
+  /api/v1/ops/reconciliation/{id}/resolve:
+    post:
+      tags: [Operator]
+      summary: Record reasoned resolution (no monetary mutation)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 1000 }
+      responses:
+        '200': { description: Resolved case with audit record }
+  /api/v1/ops/audit:
+    get:
+      tags: [Operator]
+      summary: Append-only audit log
+      responses:
+        '200': { description: Audit events }
+components:
+  securitySchemes:
+    merchantApiKey:
+      type: http
+      scheme: bearer
+      description: Scoped merchant API key (`fp_test_...`)
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: fluxpay_session
+      description: Dashboard session cookie; requires merchant_id query for tenant-scoped routes and trusted Origin for mutations
+    operatorBearer:
+      type: http
+      scheme: bearer
+      description: Separate operator token (`OPERATOR_TOKEN`)
+  parameters:
+    MerchantIdQuery:
+      name: merchant_id
+      in: query
+      required: false
+      schema: { type: string }
+      description: Required for session-cookie requests; ignored for Bearer API-key requests (derived from key)
+    MerchantIdQueryRequired:
+      name: merchant_id
+      in: query
+      required: true
+      schema: { type: string }
+    MerchantPathId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 255 }
+    OriginHeader:
+      name: Origin
+      in: header
+      required: true
+      schema: { type: string }
+    OriginHeaderOptional:
+      name: Origin
+      in: header
+      required: false
+      schema: { type: string }
+  responses:
+    Error:
+      description: Standard error envelope
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  schemas:
+    ErrorEnvelope:
+      type: object
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+    EnvelopeAccount:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            id: { type: string }
+            email: { type: string }
+            created_at: { type: string, format: date-time }
+    CreatePayment:
+      type: object
+      required: [order_ref, amount, currency, capture_mode]
+      properties:
+        order_ref: { type: string }
+        amount: { type: integer, minimum: 1, maximum: 1000000000 }
+        currency: { type: string, enum: [IDR] }
+        capture_mode: { type: string, enum: [AUTOMATIC, MANUAL] }
+        description: { type: string }
+    PaymentCreatedEnvelope:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            id: { type: string }
+            order_ref: { type: string }
+            amount: { type: integer }
+            currency: { type: string }
+            capture_mode: { type: string }
+            status: { type: string }
+            checkout_url: { type: string }
+            expires_at: { type: string, format: date-time }
+            version: { type: integer }

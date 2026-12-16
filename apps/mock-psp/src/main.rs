@@ -1,4 +1,4 @@
-use std::{env, net::Ipv4Addr, time::Duration};
+use std::{env, net::IpAddr, time::Duration};
 
 use anyhow::Context;
 use sqlx::postgres::PgPoolOptions;
@@ -15,6 +15,10 @@ async fn main() -> anyhow::Result<()> {
     let operator_token = env::var("PSP_OPERATOR_TOKEN")
         .ok()
         .filter(|token| !token.is_empty());
+    let bind_host = env::var("PSP_BIND_HOST")
+        .unwrap_or_else(|_| "127.0.0.1".to_owned())
+        .parse::<IpAddr>()
+        .context("PSP_BIND_HOST must be an IP address")?;
     let port = env::var("PSP_PORT")
         .unwrap_or_else(|_| "8081".to_owned())
         .parse::<u16>()
@@ -49,7 +53,7 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let listener = TcpListener::bind((bind_host, port)).await?;
     eprintln!("Mock PSP listening on {}", listener.local_addr()?);
     axum::serve(listener, app).await?;
 

@@ -78,6 +78,7 @@ pub struct ClaimedOperation {
     attempts: i32,
 }
 
+#[derive(Clone)]
 pub struct PgProviderJobs(PgPool);
 
 #[derive(Debug, thiserror::Error)]

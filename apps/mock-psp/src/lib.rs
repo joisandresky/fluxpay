@@ -7,7 +7,7 @@ mod store;
 
 use anyhow::ensure;
 use axum::{
-    Router,
+    Json, Router,
     extract::DefaultBodyLimit,
     middleware,
     routing::{get, post},
@@ -22,14 +22,22 @@ pub fn router(
     service_token: &str,
     operator_token: Option<&str>,
 ) -> anyhow::Result<Router> {
+    // Keep health unauthenticated while protecting operational routes.
     let routes = Router::new()
-        .route("/operations", post(create_operation))
-        .route("/operations/{operation_id}", get(get_operation))
-        .route("/reports", get(reports))
-        .route_layer(middleware::from_fn_with_state(
-            token_hash(service_token)?,
-            authorize,
-        ));
+        .route(
+            "/health",
+            get(|| async { Json(serde_json::json!({"status": "ok"})) }),
+        )
+        .merge(
+            Router::new()
+                .route("/operations", post(create_operation))
+                .route("/operations/{operation_id}", get(get_operation))
+                .route("/reports", get(reports))
+                .route_layer(middleware::from_fn_with_state(
+                    token_hash(service_token)?,
+                    authorize,
+                )),
+        );
 
     let routes = if let Some(token) = operator_token {
         ensure!(

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            DELETE FROM merchant_memberships AS target\n            USING merchants AS m, merchant_memberships AS actor, users AS actor_user\n            WHERE target.merchant_id = $1\n              AND target.user_id = $3\n              AND target.role = 'viewer'\n              AND m.id = target.merchant_id\n              AND m.deleted_at IS NULL\n              AND actor.merchant_id = m.id\n              AND actor.user_id = $2\n              AND actor.role = 'owner'\n              AND actor_user.id = actor.user_id\n              AND actor_user.deleted_at IS NULL\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7a7470a643277e7ab8f2491b8ef687c240cdee383c160bbee3314bcbec96bedf"
+}

@@ -1,4 +1,8 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
 use fluxpay_telemetry::metrics::{metrics, render as render_metrics};
 
@@ -6,10 +10,10 @@ use axum::{
     BoxError, Json, Router,
     body::Body,
     error_handling::HandleErrorLayer,
-    extract::{MatchedPath, Request},
-    http::{HeaderName, HeaderValue, Method, header},
+    extract::{MatchedPath, Request, State},
+    http::{HeaderName, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::get,
 };
 use tower::{ServiceBuilder, timeout::TimeoutLayer};
@@ -80,6 +84,7 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
         .nest("/api/v1/me", build_me_routes())
         .route("/metrics", get(metrics_endpoint))
         .route("/health", get(health))
+        .route("/ready", get(ready))
         .route("/", get(index_route))
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
@@ -87,6 +92,7 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
             ServiceBuilder::new()
                 .layer(middleware::from_fn(with_request_id))
                 .layer(middleware::from_fn(with_metrics))
+                .layer(middleware::from_fn(with_rate_limit))
                 .layer(
                     TraceLayer::new_for_http()
                         .make_span_with(|request: &Request<Body>| {
@@ -121,6 +127,85 @@ async fn with_request_id(request: Request, next: Next) -> Response {
     let mut response = REQUEST_ID.scope(request_id, next.run(request)).await;
     response.headers_mut().insert("x-request-id", header);
     response
+}
+
+fn rate_limit_value() -> Option<u32> {
+    static LIMIT: OnceLock<Option<u32>> = OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        std::env::var("API_RATE_LIMIT_PER_MINUTE")
+            .ok()
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .filter(|limit| *limit > 0)
+    })
+}
+
+fn rate_limit_key(request: &Request) -> String {
+    if let Some(authorization) = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(authorization.as_bytes());
+        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        return format!("auth:{}", &hex[..24]);
+    }
+    if let Some(forwarded) = request
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+    {
+        return format!("ip:{}", forwarded.trim());
+    }
+    "local".to_owned()
+}
+
+async fn with_rate_limit(request: Request, next: Next) -> Response {
+    static WINDOWS: OnceLock<Mutex<HashMap<String, (Instant, u32)>>> = OnceLock::new();
+    let Some(limit) = rate_limit_value() else {
+        return next.run(request).await;
+    };
+    let key = rate_limit_key(&request);
+    let now = Instant::now();
+    let allowed = {
+        let mut windows = WINDOWS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if windows.len() > 10_000 {
+            windows
+                .retain(|_, (started, _)| now.duration_since(*started) < Duration::from_secs(60));
+        }
+        let entry = windows.entry(key).or_insert((now, 0));
+        if now.duration_since(entry.0) >= Duration::from_secs(60) {
+            *entry = (now, 0);
+        }
+        if entry.1 >= limit {
+            false
+        } else {
+            entry.1 += 1;
+            true
+        }
+    };
+    if allowed {
+        return next.run(request).await;
+    }
+    let request_id = REQUEST_ID.try_with(Clone::clone).ok();
+    let body = Json(serde_json::json!({
+        "success": false,
+        "error": {
+            "code": "RATE_LIMITED",
+            "message": "Too many requests; retry later",
+            "request_id": request_id,
+        }
+    }));
+    (
+        axum::http::StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, "60")],
+        body,
+    )
+        .into_response()
 }
 
 async fn with_metrics(request: Request, next: Next) -> Response {
@@ -164,6 +249,20 @@ async fn method_not_allowed() -> ApiError {
 
 async fn index_route() -> &'static str {
     "Welcome to FluxPay!"
+}
+
+async fn ready(State(state): State<Arc<AppState>>) -> Response {
+    match sqlx::query_scalar::<_, i32>("SELECT 1")
+        .fetch_one(&state.db_pool)
+        .await
+    {
+        Ok(_) => (StatusCode::OK, Json(serde_json::json!({"status":"ready"}))).into_response(),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"status":"unavailable"})),
+        )
+            .into_response(),
+    }
 }
 
 async fn health() -> Json<serde_json::Value> {

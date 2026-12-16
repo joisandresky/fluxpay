@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE api_keys AS k SET revoked_at = COALESCE(k.revoked_at, NOW())\n            FROM merchants AS m\n            JOIN merchant_memberships AS actor ON actor.merchant_id = m.id\n            JOIN users AS u ON u.id = actor.user_id\n            WHERE k.merchant_id = m.id AND m.id = $1 AND k.id = $3\n              AND actor.user_id = $2 AND actor.role = 'owner'\n              AND m.deleted_at IS NULL AND u.deleted_at IS NULL\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "09cbd641bd44b44b16d5a93d98e72da2b4607abfc865e058610fc5d3a39be1f9"
+}

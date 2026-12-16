@@ -158,7 +158,11 @@ async fn spawn_metrics_server(port: u16) -> anyhow::Result<()> {
             )
         }),
     );
-    let listener = TcpListener::bind(("127.0.0.1", port))
+    let host = env::var("WORKER_METRICS_HOST")
+        .unwrap_or_else(|_| "127.0.0.1".to_owned())
+        .parse::<std::net::IpAddr>()
+        .context("WORKER_METRICS_HOST must be an IP address")?;
+    let listener = TcpListener::bind((host, port))
         .await
         .with_context(|| format!("failed to bind worker metrics port {port}"))?;
     tracing::info!(port, "worker metrics endpoint listening at /metrics");

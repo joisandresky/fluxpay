@@ -29,5 +29,6 @@ export default defineConfig({
 			}
 		}
 	],
-	testMatch: 'tests/*.spec.ts'
+	testMatch: 'tests/*.spec.ts',
+	testIgnore: 'tests/real-stack.spec.ts'
 });

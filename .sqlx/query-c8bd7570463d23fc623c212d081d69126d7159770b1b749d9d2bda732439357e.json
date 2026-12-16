@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT mm.role\n            FROM merchant_memberships AS mm\n            JOIN merchants AS m ON m.id = mm.merchant_id\n            JOIN users AS u ON u.id = mm.user_id\n            WHERE mm.merchant_id = $1\n              AND mm.user_id = $2\n              AND m.deleted_at IS NULL\n              AND u.deleted_at IS NULL\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "merchant_memberships",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c8bd7570463d23fc623c212d081d69126d7159770b1b749d9d2bda732439357e"
+}

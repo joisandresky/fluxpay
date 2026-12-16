@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust-and-web:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: fluxpay
+          POSTGRES_USER: fluxpay
+          POSTGRES_PASSWORD: local_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fluxpay -d fluxpay"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://fluxpay:local_password@127.0.0.1:5432/fluxpay
+      IDEMPOTENCY_ENCRYPTION_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      APP_ENV: local
+      LOG_FORMAT: json
+      PSP_ROUTING_JSON: ""
+      API_RATE_LIMIT_PER_MINUTE: "0"
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply FluxPay schema for SQLx compile-time checks
+        run: |
+          for f in migrations/*.up.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets
+
+      - name: Rust tests
+        run: cargo test --locked --workspace
+
+      - name: Rust build
+        run: cargo build --locked --workspace
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Web check
+        working-directory: web
+        run: npm run check
+
+      - name: Web unit tests
+        working-directory: web
+        run: npm run test:unit -- --run
+
+      - name: Web build
+        working-directory: web
+        run: npm run build
+
+      - name: Install Playwright browser
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Web E2E and accessibility
+        working-directory: web
+        run: npx playwright test

@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+target
+backups
+web/node_modules
+web/.svelte-kit
+web/build
+web/test-results
+web/playwright-report
+agent
+**/test-results
+**/playwright-report

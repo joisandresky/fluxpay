@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE idempotency_records SET encrypted_response = $2 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8aca8e7ddbe0256d8fe9f6f928cf09d5bb6d94ac1e7d692bd46c5c60e84f45a"
+}

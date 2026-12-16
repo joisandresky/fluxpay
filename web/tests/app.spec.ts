@@ -266,7 +266,7 @@ test('accessibility scan on primary public and merchant pages', async ({ page })
 	await registerAndLogin(page, email);
 	await onboard(page, 'A11y Shop');
 
-	for (const path of ['/dashboard', '/payments', '/balances', '/settings/api-keys', '/settings/routing']) {
+	for (const path of ['/dashboard', '/payments', '/balances', '/settings/api-keys', '/settings/routing', '/settings/api-reference']) {
 		await page.goto(path);
 		await expect(page.locator('h1').first()).toBeVisible();
 		await page.waitForLoadState('networkidle');

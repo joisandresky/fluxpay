@@ -1,3 +1,30 @@
+x-fluxpay-service: &fluxpay-service
+  image: fluxpay-runtime:local
+  build:
+    context: .
+    dockerfile: Dockerfile
+
+x-fluxpay-api-env: &fluxpay-api-env
+  APP_ENV: local
+  APP_HOST: 0.0.0.0
+  APP_PORT: "8080"
+  LOG_FORMAT: json
+  DATABASE_URL: postgres://fluxpay:local_password@postgres:5432/fluxpay
+  CORS_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+  CHECKOUT_BASE_URL: http://localhost:5173
+  IDEMPOTENCY_ENCRYPTION_KEY: ${IDEMPOTENCY_ENCRYPTION_KEY:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+  WEBHOOK_ALLOWED_ORIGINS: http://demo-merchant:9090,http://127.0.0.1:9090
+  OPERATOR_TOKEN: ${OPERATOR_TOKEN:-fluxpay-local-operator-token-0123456789abcdef}
+  PAYMENT_FEE_BPS: ${PAYMENT_FEE_BPS:-200}
+  PSP_SERVICE_TOKEN: psp-a-service-token-local-0123456789abcdef
+  PSP_B_SERVICE_TOKEN: psp-b-service-token-local-0123456789abcdef
+  PSP_A_OPERATOR_TOKEN: psp-a-operator-token-local-0123456789abcdef
+  PSP_B_OPERATOR_TOKEN: psp-b-operator-token-local-0123456789abcdef
+  PSP_A_WEBHOOK_SECRET: psp-a-webhook-secret-local-0123456789abcdef
+  PSP_B_WEBHOOK_SECRET: psp-b-webhook-secret-local-0123456789abcdef
+  PSP_ROUTING_JSON: >-
+    {"version":1,"providers":[{"id":"psp-a","base_url":"http://psp-a:8081","enabled":true,"priority":10,"capabilities":[{"method":"CARD_TEST","capture_mode":"AUTOMATIC"},{"method":"CARD_TEST","capture_mode":"MANUAL"},{"method":"VA_TEST","capture_mode":"AUTOMATIC"},{"method":"QR_TEST","capture_mode":"AUTOMATIC"}],"token_env":"PSP_SERVICE_TOKEN","webhook_secret_env":"PSP_A_WEBHOOK_SECRET","operator_token_env":"PSP_A_OPERATOR_TOKEN"},{"id":"psp-b","base_url":"http://psp-b:8082","enabled":true,"priority":20,"capabilities":[{"method":"CARD_TEST","capture_mode":"AUTOMATIC"},{"method":"CARD_TEST","capture_mode":"MANUAL"},{"method":"VA_TEST","capture_mode":"AUTOMATIC"},{"method":"QR_TEST","capture_mode":"AUTOMATIC"}],"token_env":"PSP_B_SERVICE_TOKEN","webhook_secret_env":"PSP_B_WEBHOOK_SECRET","operator_token_env":"PSP_B_OPERATOR_TOKEN"}]}
+
 services:
   postgres:
     image: postgres:17
@@ -17,7 +44,6 @@ services:
 
   psp-postgres:
     image: postgres:17
-    profiles: [psp]
     environment:
       POSTGRES_DB: fluxpay_psp
       POSTGRES_USER: fluxpay_psp
@@ -34,7 +60,6 @@ services:
 
   psp-postgres-b:
     image: postgres:17
-    profiles: [psp]
     environment:
       POSTGRES_DB: fluxpay_psp_b
       POSTGRES_USER: fluxpay_psp_b
@@ -49,15 +74,216 @@ services:
       timeout: 3s
       retries: 15
 
+  migrate:
+    <<: *fluxpay-service
+    command: ["/usr/local/bin/fluxpay-api", "migrate"]
+    environment: *fluxpay-api-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  psp-a:
+    <<: *fluxpay-service
+    command: ["/usr/local/bin/fluxpay-mock-psp"]
+    environment:
+      PSP_BIND_HOST: 0.0.0.0
+      PSP_PORT: "8081"
+      PSP_DATABASE_URL: postgres://fluxpay_psp:local_psp_password@psp-postgres:5432/fluxpay_psp
+      PSP_SERVICE_TOKEN: psp-a-service-token-local-0123456789abcdef
+      PSP_OPERATOR_TOKEN: psp-a-operator-token-local-0123456789abcdef
+      PSP_PROVIDER_ID: psp-a
+      PSP_CALLBACK_URL: http://api-1:8080/api/v1/provider-webhooks/psp-a
+      PSP_CALLBACK_SECRET: psp-a-webhook-secret-local-0123456789abcdef
+    depends_on:
+      psp-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  psp-b:
+    <<: *fluxpay-service
+    command: ["/usr/local/bin/fluxpay-mock-psp"]
+    environment:
+      PSP_BIND_HOST: 0.0.0.0
+      PSP_PORT: "8082"
+      PSP_DATABASE_URL: postgres://fluxpay_psp_b:local_psp_b_password@psp-postgres-b:5432/fluxpay_psp_b
+      PSP_SERVICE_TOKEN: psp-b-service-token-local-0123456789abcdef
+      PSP_OPERATOR_TOKEN: psp-b-operator-token-local-0123456789abcdef
+      PSP_PROVIDER_ID: psp-b
+      PSP_CALLBACK_URL: http://api-1:8080/api/v1/provider-webhooks/psp-b
+      PSP_CALLBACK_SECRET: psp-b-webhook-secret-local-0123456789abcdef
+    depends_on:
+      psp-postgres-b:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8082/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api-1:
+    <<: *fluxpay-service
+    command: ["/usr/local/bin/fluxpay-api"]
+    environment: *fluxpay-api-env
+    ports:
+      - "127.0.0.1:8180:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api-2:
+    <<: *fluxpay-service
+    command: ["/usr/local/bin/fluxpay-api"]
+    environment: *fluxpay-api-env
+    ports:
+      - "127.0.0.1:8181:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  worker-1:
+    <<: *fluxpay-service
+    command: ["/usr/local/bin/provider-worker", "run"]
+    environment:
+      <<: *fluxpay-api-env
+      WORKER_METRICS_HOST: 0.0.0.0
+      WORKER_METRICS_PORT: "9091"
+      WORKER_CONCURRENCY: "4"
+      WORKER_DURABLE_BATCH: "50"
+    ports:
+      - "127.0.0.1:9091:9091"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      psp-a:
+        condition: service_healthy
+      psp-b:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9091/metrics"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  worker-2:
+    <<: *fluxpay-service
+    command: ["/usr/local/bin/provider-worker", "run"]
+    environment:
+      <<: *fluxpay-api-env
+      WORKER_METRICS_HOST: 0.0.0.0
+      WORKER_METRICS_PORT: "9092"
+      WORKER_CONCURRENCY: "4"
+      WORKER_DURABLE_BATCH: "50"
+    ports:
+      - "127.0.0.1:9092:9092"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      psp-a:
+        condition: service_healthy
+      psp-b:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9092/metrics"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  seed:
+    image: node:24-bookworm-slim
+    command: ["node", "/seed/seed-demo.mjs"]
+    environment:
+      API_BASE: http://api-1:8080
+      OPERATOR_TOKEN: ${OPERATOR_TOKEN:-fluxpay-local-operator-token-0123456789abcdef}
+      OUT_DIR: /tmp/fluxpay-local
+      WEBHOOK_RECEIVER_URL: http://demo-merchant:9090/webhook
+    volumes:
+      - ./scripts/seed-demo.mjs:/seed/seed-demo.mjs:ro
+      - ./.fluxpay-compose:/tmp/fluxpay-local
+    depends_on:
+      api-1:
+        condition: service_healthy
+    restart: "no"
+
+  demo-merchant:
+    image: python:3.12-alpine
+    environment:
+      PORT: "9090"
+      HOST: 0.0.0.0
+      WEBHOOK_DB: /tmp/webhook_events.sqlite3
+    command:
+      - sh
+      - -c
+      - "while [ ! -s /tmp/fluxpay-local/webhook_secret.txt ]; do sleep 1; done; export FLUXPAY_WEBHOOK_SECRET=$$(cat /tmp/fluxpay-local/webhook_secret.txt); exec python3 /app/webhook_consumer.py"
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./examples/merchant/webhook_consumer.py:/app/webhook_consumer.py:ro
+      - ./.fluxpay-compose:/tmp/fluxpay-local
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  web:
+    image: fluxpay-web:local
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    environment:
+      API_BASE_URL: http://proxy:8080
+      WEB_SESSION_SECRET: ${WEB_SESSION_SECRET:-fluxpay-local-web-session-secret-0123456789}
+      APP_ENV: local
+      HOST: 0.0.0.0
+      PORT: "3000"
+      ORIGIN: ${WEB_ORIGIN:-http://localhost:5173}
+    ports:
+      - "127.0.0.1:5173:3000"
+    depends_on:
+      proxy:
+        condition: service_started
+    restart: unless-stopped
+
   proxy:
     image: caddy:2-alpine
-    profiles: [multi]
     ports:
       - "127.0.0.1:8088:8080"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      api-1:
+        condition: service_healthy
+      api-2:
+        condition: service_healthy
 
   prometheus:
     image: prom/prometheus:v3.5.0
@@ -82,7 +308,6 @@ services:
       - ./deploy/grafana:/var/lib/grafana/dashboards:ro
     depends_on:
       - prometheus
-
 
 volumes:
   postgres_data:

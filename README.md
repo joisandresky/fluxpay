@@ -1,6 +1,29 @@
 # FluxPay
 
-FluxPay is a self-hosted payment orchestration sandbox built with Rust and PostgreSQL. The API supports account registration, sessions, merchant memberships, and scoped API keys. Payment flows are still in development.
+FluxPay is a self-hosted sandbox payment orchestration and simulated accounting platform built with Rust, PostgreSQL, SvelteKit and mock PSPs. It implements hosted checkout, durable provider processing and callbacks, refunds, double-entry ledger and balances, fee-aware settlements, payouts, signed merchant webhooks, reconciliation/operator tooling, observability, and a multi-instance-safe deployment. FluxPay is a sandbox for learning and testing flows; it is not a production payment processor and must not be used with real card/bank data.
+
+## Quick start
+
+```sh
+# Option A: host PostgreSQL + local processes (seeded sandbox)
+make dev-all
+
+# Option B: complete Compose stack (2 API instances, 2 workers, proxy, web, PSPs, seed, webhook consumer)
+docker compose up -d --build
+```
+
+After the Compose stack starts, credentials/secrets are written to `.fluxpay-compose/credentials.env`; the dashboard is at http://localhost:5173, the Caddy multi-instance API proxy at http://localhost:8088, and the seeded webhook consumer receives events at http://localhost:9090/webhook. `docker compose down` keeps data volumes; `docker compose down -v` resets the stack. Optional metrics dashboards: `docker compose --profile observability up -d` (Prometheus http://localhost:9090, Grafana http://localhost:3001).
+
+## Documentation
+
+- [Architecture overview](docs/ARCHITECTURE.md)
+- [OpenAPI 3.1 contract](docs/openapi.yaml)
+- [Demo guide and screenshots](docs/DEMO.md)
+- [Backup and restore](docs/BACKUP.md)
+- [Observability](docs/OBSERVABILITY.md) and [multi-instance deployment](docs/MULTI_INSTANCE.md)
+- [Security review](docs/SECURITY_REVIEW.md), [testing guide](docs/TESTING.md) and [requirements audit](docs/REQUIREMENTS_AUDIT.md)
+- [Performance results](benchmarks/RESULTS.md), [profiling](benchmarks/PROFILING.md) and [fault matrix](benchmarks/FAULT_MATRIX.md)
+- Sample merchant integration under [`examples/merchant/`](examples/merchant/README.md)
 
 ## One-command local sandbox
 
@@ -35,7 +58,7 @@ sqlx migrate run
 cargo run --locked -p fluxpay-api
 ```
 
-The API listens on `127.0.0.1:8080` by default. Set `APP_PORT` to use another port or `CORS_ALLOWED_ORIGINS` to allow browser requests from specific origins, separated by commas.
+The API listens on `127.0.0.1:8080` by default. Set `APP_HOST` / `APP_PORT` to change the bind address or `CORS_ALLOWED_ORIGINS` to allow browser requests from specific origins, separated by commas. `API_RATE_LIMIT_PER_MINUTE` optionally enables a per-process fixed-window limiter (default disabled).
 
 ```sh
 curl http://127.0.0.1:8080/health

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO merchant_memberships (user_id, merchant_id, role)\n            VALUES ($1, $2, 'owner')\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e4e545d9cbc1c03cc68bbcef395fa2359b6b1791426232769b2d20e4a6ce0c87"
+}

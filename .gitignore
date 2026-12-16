@@ -12,3 +12,9 @@ target/
 
 # macOS metadata
 .DS_Store
+
+# Local database backups
+backups/
+
+# Compose local seed state
+.fluxpay-compose/

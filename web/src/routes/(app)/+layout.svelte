@@ -51,7 +51,8 @@
 				{ href: '/settings/api-keys', label: 'API Keys', icon: KeyRoundIcon },
 				{ href: '/settings/webhooks', label: 'Webhooks', icon: WebhookIcon },
 				{ href: '/settings/team', label: 'Team', icon: UsersIcon },
-				{ href: '/settings/routing', label: 'Routing', icon: RouteIcon }
+				{ href: '/settings/routing', label: 'Routing', icon: RouteIcon },
+				{ href: '/settings/api-reference', label: 'API Reference', icon: BookOpenTextIcon }
 			]
 		}
 	];

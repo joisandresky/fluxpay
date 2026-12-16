@@ -10,6 +10,9 @@ pub struct ApiConfig {
     #[envconfig(from = "APP_ENV", default = "local")]
     pub app_env: String,
 
+    #[envconfig(from = "APP_HOST", default = "127.0.0.1")]
+    pub app_host: String,
+
     #[envconfig(from = "APP_PORT", default = "8080")]
     pub app_port: u16,
 
