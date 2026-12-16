@@ -157,6 +157,11 @@ test('settings, webhooks, routing and viewer read-only enforcement', async ({ pa
 	await expect(deliveriesPanel.getByText('Pending').first()).toBeVisible();
 
 	await page.getByRole('tab', { name: 'Endpoints' }).click();
+	await page.getByRole('button', { name: 'Send test' }).first().click();
+	await expect(page.getByText('Test event queued')).toBeVisible();
+	await page.getByRole('tab', { name: 'Deliveries' }).click();
+	await expect(page.locator('[data-slot="tabs-content"]:visible').getByText('webhook.test').first()).toBeVisible();
+	await page.getByRole('tab', { name: 'Endpoints' }).click();
 	await page.getByRole('button', { name: 'Rotate secret' }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Rotate secret' }).click();
 	await expect(page.getByRole('dialog').getByText('New webhook signing secret')).toBeVisible();
@@ -164,8 +169,13 @@ test('settings, webhooks, routing and viewer read-only enforcement', async ({ pa
 
 	await page.getByRole('link', { name: 'Routing' }).click();
 	await expect(page.getByRole('heading', { name: 'Routing' })).toBeVisible();
-	await expect(page.getByText('Read-only for M09')).toBeVisible();
+	await expect(page.getByText('Environment defaults')).toBeVisible();
 	await expect(page.getByText('psp-a').first()).toBeVisible();
+	await page.getByLabel('Priority for psp-b').fill('1');
+	await page.getByRole('button', { name: 'Save routing' }).click();
+	await expect(page.getByText('Routing updated')).toBeVisible();
+	await expect(page.getByText('version 2', { exact: true })).toBeVisible();
+	await expect(page.getByText('Merchant rules')).toBeVisible();
 
 	// Viewer context sees read-only surfaces and no mutation controls.
 	const viewerContext = await browser.newContext({ baseURL: 'http://127.0.0.1:4173' });
@@ -188,6 +198,10 @@ test('settings, webhooks, routing and viewer read-only enforcement', async ({ pa
 	await viewerPage.goto('/settings/api-keys');
 	await expect(viewerPage.getByText('Owner membership required')).toBeVisible();
 	await expect(viewerPage.getByRole('button', { name: 'Create key' })).toHaveCount(0);
+
+	await viewerPage.goto('/settings/routing');
+	await expect(viewerPage.getByText('Viewer access is read-only')).toBeVisible();
+	await expect(viewerPage.getByRole('button', { name: 'Save routing' })).toHaveCount(0);
 
 	await viewerPage.goto('/settings/webhooks');
 	await expect(viewerPage.getByText('Owner membership required')).toBeVisible();
@@ -279,6 +293,59 @@ test('owner creates a payment intent from the dashboard with inline validation a
 	await expect(page.getByRole('heading', { name: orderRef })).toBeVisible();
 	await expect(page.getByText('MANUAL').first()).toBeVisible();
 	await expect(page.getByText('Created from dashboard').first()).toBeVisible();
+});
+
+test('owner captures and cancels manual authorizations from payment detail', async ({ page, request }) => {
+	const email = uniqueEmail('manual-actions');
+	await registerAndLogin(page, email);
+	await onboard(page, 'Manual Actions Shop');
+
+	async function createManualPayment(suffix: string) {
+		await page.goto('/payments');
+		await page.getByRole('button', { name: 'New payment' }).click();
+		const dialog = page.getByRole('dialog');
+		const orderRef = `manual-${suffix}-${Date.now()}`;
+		await dialog.getByLabel('Order reference').fill(orderRef);
+		await dialog.getByLabel('Amount (IDR)').fill('75000');
+		await dialog.getByLabel('Capture mode').click();
+		await page.getByRole('option', { name: /Manual/ }).click();
+		await dialog.getByRole('button', { name: 'Create payment' }).click();
+		await expect(dialog.getByText('Payment intent created')).toBeVisible();
+		await dialog.getByRole('link', { name: 'View payment' }).click();
+		await expect(page).toHaveURL(/\/payments\/[^/]+$/);
+		const id = page.url().split('/').pop()!;
+		await expect(page.getByRole('heading', { name: orderRef })).toBeVisible();
+		return { id, orderRef };
+	}
+
+	const capturePayment = await createManualPayment('capture');
+	expect((await request.post(`${MOCK}/__test/authorize/${capturePayment.id}`)).status()).toBe(200);
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(page.getByRole('button', { name: 'Capture authorization' })).toBeVisible();
+	await page.getByRole('button', { name: 'Capture authorization' }).click();
+	await expect(page.getByRole('alertdialog')).toContainText('Capture full authorization?');
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Capture payment' }).click();
+	await expect(page.getByText('Capture requested')).toBeVisible();
+	await expect(page.getByText('Succeeded').first()).toBeVisible({ timeout: 10_000 });
+	await expect(page.getByRole('button', { name: 'Capture authorization' })).toHaveCount(0);
+
+	const cancelPayment = await createManualPayment('cancel');
+	expect((await request.post(`${MOCK}/__test/authorize/${cancelPayment.id}`)).status()).toBe(200);
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(page.getByRole('button', { name: 'Cancel authorization' })).toBeVisible();
+	await page.getByRole('button', { name: 'Cancel authorization' }).click();
+	await expect(page.getByRole('alertdialog')).toContainText('Cancel and void authorization?');
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel authorization' }).click();
+	await expect(page.getByText('Cancellation requested')).toBeVisible();
+	await expect(page.getByText('Canceled').first()).toBeVisible({ timeout: 10_000 });
+
+	const openPayment = await createManualPayment('open-cancel');
+	await page.getByRole('button', { name: 'Cancel payment' }).click();
+	await expect(page.getByRole('alertdialog')).toContainText('Cancel this payment?');
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel payment' }).click();
+	await expect(page.getByText('Payment canceled')).toBeVisible();
+	await expect(page.getByText('Canceled').first()).toBeVisible();
+	expect(openPayment.id).toBeTruthy();
 });
 
 test('responsive and accessible shell basics at mobile width', async ({ page }) => {

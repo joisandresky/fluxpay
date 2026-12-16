@@ -5,10 +5,11 @@ use fluxpay_core::application::usecase::{
     analytics_uc::AnalyticsUsecase, api_key_uc::ApiKeyUsecase, checkout_uc::CheckoutUsecase,
     ledger_uc::LedgerUsecase, merchant_uc::MerchantUsecase, ops_uc::OpsUsecase,
     payment_uc::PaymentUsecase, payout_uc::PayoutUsecase, provider_inbox_uc::ProviderInboxUsecase,
-    refund_uc::RefundUsecase, settlement_uc::SettlementUsecase, user_uc::UserUsecase,
-    webhook_uc::WebhookUsecase,
+    refund_uc::RefundUsecase, routing_uc::RoutingUsecase, settlement_uc::SettlementUsecase,
+    user_uc::UserUsecase, webhook_uc::WebhookUsecase,
 };
 use fluxpay_infra::{
+    merchant_routing::MerchantRouting,
     provider_callbacks::PgProviderInbox,
     provider_routing::ProviderRouting,
     repositories::{
@@ -17,8 +18,9 @@ use fluxpay_infra::{
         pg_merchant_repo::PgMerchantRepository, pg_ops::PgOpsRepository,
         pg_payment_repo::PgPaymentRepository, pg_payouts::PgPayoutRepository,
         pg_provider_jobs::PgProviderJobs, pg_refunds::PgRefundRepository,
-        pg_session_repo::PgSessionRepository, pg_settlements::PgSettlementRepository,
-        pg_user_repo::PgUserRepository, pg_webhooks::PgWebhookRepository,
+        pg_routing::PgRoutingRepository, pg_session_repo::PgSessionRepository,
+        pg_settlements::PgSettlementRepository, pg_user_repo::PgUserRepository,
+        pg_webhooks::PgWebhookRepository,
     },
     security::{password_hashing::Argon2PasswordHasher, session::Sha256SessionTokenizer},
 };
@@ -43,6 +45,7 @@ pub struct AppState {
     pub ops_uc: Arc<OpsUsecase>,
     pub inbox_uc: Arc<ProviderInboxUsecase>,
     pub analytics_uc: Arc<AnalyticsUsecase>,
+    pub routing_uc: Arc<RoutingUsecase>,
     pub provider_routing: Arc<ProviderRouting>,
     pub provider_jobs: Arc<PgProviderJobs>,
 }
@@ -115,8 +118,12 @@ impl AppState {
         let checkout_uc = Arc::new(CheckoutUsecase::new(
             Arc::new(PgCheckoutRepository::new(db_pool.clone(), routing.clone())),
             session_tokenizer.clone(),
-            routing.clone(),
+            Arc::new(MerchantRouting::new(db_pool.clone(), routing.clone())),
         ));
+        let routing_uc = Arc::new(RoutingUsecase::new(Arc::new(PgRoutingRepository::new(
+            db_pool.clone(),
+            routing.clone(),
+        ))));
         let refund_uc = Arc::new(RefundUsecase::new(Arc::new(PgRefundRepository::new(
             db_pool.clone(),
         ))));
@@ -171,6 +178,7 @@ impl AppState {
             ops_uc,
             inbox_uc,
             analytics_uc,
+            routing_uc,
         }
     }
 }

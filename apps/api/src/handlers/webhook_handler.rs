@@ -33,6 +33,10 @@ pub fn build_webhook_routes() -> Router<Arc<AppState>> {
             "/api/v1/webhook-endpoints/{id}/rotate-secret",
             post(rotate_secret),
         )
+        .route(
+            "/api/v1/webhook-endpoints/{id}/test",
+            post(send_test_delivery),
+        )
         .route("/api/v1/webhook-deliveries", get(list_deliveries))
         .route("/api/v1/webhook-deliveries/{id}", get(get_delivery))
         .route(
@@ -102,6 +106,19 @@ async fn rotate_secret(
         [(header::CACHE_CONTROL, "no-store")],
         SuccessResponse::new(rotated),
     ))
+}
+
+async fn send_test_delivery(
+    State(state): State<Arc<AppState>>,
+    WebhookManager(auth): WebhookManager,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let actor_id = auth.user_id.as_deref().or(auth.key_id.as_deref());
+    let delivery = state
+        .webhook_uc
+        .send_test_delivery(&auth.merchant_id, &id, actor_id)
+        .await?;
+    Ok((StatusCode::ACCEPTED, SuccessResponse::new(delivery)))
 }
 
 async fn list_deliveries(

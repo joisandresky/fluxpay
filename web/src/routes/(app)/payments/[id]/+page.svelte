@@ -20,9 +20,10 @@
 	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
 	import ErrorAlert from '#lib/components/shared/ErrorAlert.svelte';
 	import CopyButton from '#lib/components/shared/CopyButton.svelte';
+	import ConfirmDialog from '#lib/components/shared/ConfirmDialog.svelte';
 	import { ApiError } from '#lib/api/errors.js';
 	import { apiFetch } from '#lib/api/client.js';
-	import { toastError, toastInfo, toastPending } from '#lib/feedback.js';
+	import { toastError, toastInfo, toastPending, toastSuccess } from '#lib/feedback.js';
 	import { formatDate, formatMoney, idempotencyKey } from '#lib/format.js';
 	import type { ApiEnvelope, PaymentDetail, Refund } from '#lib/types.js';
 
@@ -209,6 +210,41 @@
 			refundSubmitting = false;
 		}
 	}
+
+	let captureOpen = $state(false);
+	let cancelOpen = $state(false);
+	let actionPending = $state(false);
+	let actionError = $state<unknown>(null);
+
+	async function runPaymentAction(action: 'capture' | 'cancel') {
+		if (!merchantId || !detail || actionPending) return;
+		actionError = null;
+		actionPending = true;
+		try {
+			const response = await apiFetch<ApiEnvelope<{ payment_id: string; status: string; operation_id: string | null }>>(
+				`/payments/${encodeURIComponent(detail.id)}/${action}`,
+				{ merchantId, method: 'POST' }
+			);
+			const result = response.data;
+			if (action === 'capture') {
+				toastPending('Capture requested', 'Waiting for provider confirmation. This page will poll the authoritative status.');
+			} else if (result.operation_id) {
+				toastPending('Cancellation requested', 'Waiting for provider void confirmation.');
+			} else {
+				toastSuccess('Payment canceled', 'This unpaid intent cannot accept new attempts.');
+			}
+			captureOpen = false;
+			cancelOpen = false;
+			await load(merchantId, detail.id, true);
+		} catch (err) {
+			actionError = err;
+			toastError(err, action === 'capture' ? 'Could not capture payment' : 'Could not cancel payment');
+			captureOpen = false;
+			cancelOpen = false;
+		} finally {
+			actionPending = false;
+		}
+	}
 </script>
 
 <div class="flex flex-wrap items-center justify-between gap-2">
@@ -239,6 +275,31 @@
 			{/if}
 		{/snippet}
 	</PageHeader>
+
+	{#if role === 'owner' && ['REQUIRES_PAYMENT', 'AUTHORIZED'].includes(detail.status)}
+		<Panel
+			title="Payment actions"
+			description={detail.status === 'AUTHORIZED'
+				? 'Capture the full authorized amount or cancel/void the authorization. Provider actions are queued and confirmed asynchronously.'
+				: 'Cancel this unpaid intent. No new checkout attempt can start after cancellation.'}
+		>
+			{#if actionError}<ErrorAlert error={actionError} title="Could not update payment" class="mb-3" />{/if}
+			<div class="flex flex-wrap gap-2">
+				{#if detail.status === 'AUTHORIZED'}
+					<Button class="nb-press border-2 border-border shadow-brutal-sm" onclick={() => (captureOpen = true)}>
+						Capture authorization
+					</Button>
+					<Button variant="outline" class="border-2 border-border shadow-brutal-sm" onclick={() => (cancelOpen = true)}>
+						Cancel authorization
+					</Button>
+				{:else}
+					<Button variant="outline" class="border-2 border-border shadow-brutal-sm" onclick={() => (cancelOpen = true)}>
+						Cancel payment
+					</Button>
+				{/if}
+			</div>
+		</Panel>
+	{/if}
 
 	<div class="grid gap-4 md:grid-cols-3">
 		<Card.Root class="nb-card md:col-span-2">
@@ -427,3 +488,25 @@
 		{/if}
 	</Panel>
 {/if}
+
+<ConfirmDialog
+	bind:open={captureOpen}
+	title="Capture full authorization?"
+	description={`This queues a full capture of ${detail ? formatMoney(detail.amount, detail.currency) : 'the authorized amount'}. The payment remains pending until provider confirmation; the response is not success.`}
+	confirmLabel="Capture payment"
+	cancelLabel="Keep authorized"
+	pending={actionPending}
+	onConfirm={() => runPaymentAction('capture')}
+/>
+
+<ConfirmDialog
+	bind:open={cancelOpen}
+	title={detail?.status === 'AUTHORIZED' ? 'Cancel and void authorization?' : 'Cancel this payment?'}
+	description={detail?.status === 'AUTHORIZED'
+		? 'Cancellation is requested and a provider void is queued. The final status is confirmed asynchronously.'
+		: 'Canceling an unpaid intent is immediate and prevents new checkout attempts.'}
+	confirmLabel={detail?.status === 'AUTHORIZED' ? 'Cancel authorization' : 'Cancel payment'}
+	cancelLabel="Keep payment"
+	pending={actionPending}
+	onConfirm={() => runPaymentAction('cancel')}
+/>

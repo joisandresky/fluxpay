@@ -13,6 +13,7 @@ use crate::{
     events::append_outbox,
     idempotency::{IdempotencyClaim, claim_or_replay, store_response},
     ledger::{Direction, PostingLine, db_error, ensure_merchant_accounts, post_journal},
+    merchant_routing::load_overrides,
     provider_routing::ProviderRouting,
     repositories::pg_provider_jobs::{OperationOwner, OperationRequest, PgProviderJobs},
 };
@@ -100,9 +101,10 @@ impl PayoutRepository for PgPayoutRepository {
             return Err(CoreRepositoryError::NotFound);
         }
 
-        let provider = self
+        let (custom_version, overrides) = load_overrides(&mut *tx, merchant_id).await?;
+        let route = self
             .routing
-            .default_provider()
+            .default_provider_with_overrides(&overrides, custom_version)
             .ok_or(CoreRepositoryError::Conflict)?;
         let payout_id = Ulid::generate().to_string();
         sqlx::query(
@@ -155,10 +157,10 @@ impl PayoutRepository for PgPayoutRepository {
         PgProviderJobs::insert_operation_and_job(
             &mut tx,
             OperationOwner::Payout(payout_id.clone()),
-            &provider.id,
-            &provider.base_url,
-            i64::from(self.routing.config_version()),
-            "default_provider_for_payout",
+            &route.provider.id,
+            &route.provider.base_url,
+            i64::from(route.config_version),
+            route.reason,
             &operation,
         )
         .await?;

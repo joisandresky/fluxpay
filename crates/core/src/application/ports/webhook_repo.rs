@@ -64,4 +64,11 @@ pub trait WebhookRepository: Send + Sync {
         merchant_id: &str,
         id: &str,
     ) -> Result<Option<WebhookDeliveryDetails>, CoreRepositoryError>;
+
+    async fn send_test_delivery(
+        &self,
+        merchant_id: &str,
+        endpoint_id: &str,
+        actor_id: Option<&str>,
+    ) -> Result<Option<WebhookDeliveryDetails>, CoreRepositoryError>;
 }

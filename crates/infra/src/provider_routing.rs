@@ -5,14 +5,14 @@ use fluxpay_core::domain::payment::{CaptureMode, PaymentMethod};
 use serde::Deserialize;
 use url::Url;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderRouting {
     version: u32,
     providers: Vec<ProviderConfig>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
     pub id: String,
@@ -33,7 +33,7 @@ pub struct ProviderConfig {
     operator_token: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Capability {
     method: PaymentMethod,
@@ -52,6 +52,13 @@ pub struct ProviderSelection<'a> {
     pub provider: &'a ProviderConfig,
     pub config_version: u32,
     pub reason: &'static str,
+}
+
+#[derive(Clone, Debug)]
+pub struct RoutingOverride {
+    pub provider_id: String,
+    pub enabled: bool,
+    pub priority: u32,
 }
 
 impl Default for ProviderRouting {
@@ -191,22 +198,90 @@ impl ProviderRouting {
         method: PaymentMethod,
         capture_mode: CaptureMode,
     ) -> Option<ProviderSelection<'_>> {
-        let provider = self.providers.iter().find(|provider| {
-            provider.enabled
-                && provider.capabilities.iter().any(|capability| {
-                    capability.method == method && capability.capture_mode == capture_mode
-                })
-        })?;
+        self.select_with_overrides(method, capture_mode, &[], None)
+    }
+
+    pub fn select_with_overrides(
+        &self,
+        method: PaymentMethod,
+        capture_mode: CaptureMode,
+        overrides: &[RoutingOverride],
+        custom_version: Option<u32>,
+    ) -> Option<ProviderSelection<'_>> {
+        let mut eligible: Vec<(u32, &str, &ProviderConfig)> = self
+            .providers
+            .iter()
+            .filter_map(|provider| {
+                let (enabled, priority) = match overrides
+                    .iter()
+                    .find(|rule| rule.provider_id == provider.id)
+                {
+                    Some(rule) => (provider.enabled && rule.enabled, rule.priority),
+                    None => (provider.enabled, provider.priority),
+                };
+                (enabled
+                    && provider.capabilities.iter().any(|capability| {
+                        capability.method == method && capability.capture_mode == capture_mode
+                    }))
+                .then_some((priority, provider.id.as_str(), provider))
+            })
+            .collect();
+        eligible.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        let (_, _, provider) = eligible.into_iter().next()?;
 
         Some(ProviderSelection {
             provider,
-            config_version: self.version,
-            reason: "matching_capability_then_priority_and_id",
+            config_version: custom_version.unwrap_or(self.version),
+            reason: if custom_version.is_some() {
+                "merchant_routing_override"
+            } else {
+                "matching_capability_then_priority_and_id"
+            },
+        })
+    }
+
+    pub fn default_provider_with_overrides(
+        &self,
+        overrides: &[RoutingOverride],
+        custom_version: Option<u32>,
+    ) -> Option<ProviderSelection<'_>> {
+        let mut eligible: Vec<(u32, &str, &ProviderConfig)> = self
+            .providers
+            .iter()
+            .filter_map(|provider| {
+                let (enabled, priority) = match overrides
+                    .iter()
+                    .find(|rule| rule.provider_id == provider.id)
+                {
+                    Some(rule) => (provider.enabled && rule.enabled, rule.priority),
+                    None => (provider.enabled, provider.priority),
+                };
+                (enabled && !provider.service_token.is_empty()).then_some((
+                    priority,
+                    provider.id.as_str(),
+                    provider,
+                ))
+            })
+            .collect();
+        eligible.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        let (_, _, provider) = eligible.into_iter().next()?;
+        Some(ProviderSelection {
+            provider,
+            config_version: custom_version.unwrap_or(self.version),
+            reason: if custom_version.is_some() {
+                "merchant_routing_override"
+            } else {
+                "default_provider_for_payout"
+            },
         })
     }
 }
 
 impl ProviderConfig {
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub fn service_token(&self) -> &str {
         &self.service_token
     }
@@ -217,12 +292,6 @@ impl ProviderConfig {
 
     pub fn operator_token(&self) -> Option<&str> {
         (!self.operator_token.is_empty()).then_some(self.operator_token.as_str())
-    }
-}
-
-impl fluxpay_core::application::ports::checkout_repo::CheckoutRouting for ProviderRouting {
-    fn supports(&self, method: PaymentMethod, mode: CaptureMode) -> bool {
-        self.select(method, mode).is_some()
     }
 }
 

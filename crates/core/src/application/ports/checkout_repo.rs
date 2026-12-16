@@ -29,6 +29,12 @@ pub trait CheckoutRepository: Send + Sync {
     ) -> Result<CheckoutAcceptance, CheckoutConfirmationError>;
 }
 
+#[async_trait::async_trait]
 pub trait CheckoutRouting: Send + Sync {
-    fn supports(&self, method: PaymentMethod, mode: CaptureMode) -> bool;
+    async fn supports(
+        &self,
+        merchant_id: &str,
+        method: PaymentMethod,
+        mode: CaptureMode,
+    ) -> Result<bool, CoreRepositoryError>;
 }

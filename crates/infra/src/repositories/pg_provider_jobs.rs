@@ -14,6 +14,7 @@ use super::{
     pg_payment_repo::{LockedIntent, PgPaymentRepository},
 };
 use crate::{
+    merchant_routing::load_overrides,
     provider_result::{ApplyOutcome, VerifiedResult, apply_verified_result},
     provider_routing::ProviderRouting,
 };
@@ -139,8 +140,11 @@ impl PgProviderJobs {
             "MANUAL" if method == PaymentMethod::CardTest => (CaptureMode::Manual, "AUTHORIZE"),
             _ => return Err(EnqueuePaymentError::UnsupportedCaptureMode),
         };
+        let (custom_version, overrides) = load_overrides(&mut *tx, merchant_id)
+            .await
+            .map_err(EnqueuePaymentError::Repository)?;
         let route = routing
-            .select(method, mode)
+            .select_with_overrides(method, mode, &overrides, custom_version)
             .ok_or(EnqueuePaymentError::NoProvider)?;
 
         let attempt_id = PgPaymentRepository::insert_attempt(tx, intent_id, &intent).await?;

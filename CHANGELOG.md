@@ -10,6 +10,13 @@ All notable FluxPay sandbox releases are recorded here. Versions follow the rele
 - Real-stack Playwright E2E now covers dashboard creation, hosted checkout CARD_TEST, automatic settlement, post-settlement refund and payout in the browser.
 - CI OpenAPI validation (`scripts/validate-openapi.py`), SQLx offline compile check, Makefile test/backup/restore targets.
 
+### Added (Priority 2 product enhancements)
+- Per-merchant routing management: `PUT /api/v1/routing`, merchant routing versioning/audit tables (`20261219090000`), integration into checkout/payment/payout selection, owner editable routing UI with viewer read-only.
+- Dashboard manual payment actions: capture authorization / cancel authorization / cancel unpaid payment with confirmation dialogs, 202 pending polling and dual-auth owner session CSRF support for capture/cancel endpoints.
+- Webhook developer tooling: owner-only `POST /api/v1/webhook-endpoints/{id}/test` signed `webhook.test` delivery + UI **Send test**, Node.js sample consumer `examples/merchant/webhook_consumer.mjs`.
+- CSV exports for payments, refunds, settlements and payouts (`.../export` endpoints + dashboard buttons), formula-safe and tenant-scoped.
+- Dependency-free CLI `examples/merchant/fluxpay-cli.mjs`.
+
 ### Fixed
 - Worker adaptive polling: 5 ms active/recent poll window cuts steady inbox apply p99 from 118.76 ms to 16.58 ms and reduces confirmation latency.
 - Worker metrics refresh queried missing `provider_operations.created_at`; added migration `20261218090000_add_provider_operation_created_at` and regression test.

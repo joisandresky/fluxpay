@@ -10,14 +10,15 @@
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import LandmarkIcon from '@lucide/svelte/icons/landmark';
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
+	import DownloadIcon from '@lucide/svelte/icons/download';
 	import PageHeader from '#lib/components/shared/PageHeader.svelte';
 	import Panel from '#lib/components/shared/Panel.svelte';
 	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
 	import ErrorAlert from '#lib/components/shared/ErrorAlert.svelte';
 	import CopyButton from '#lib/components/shared/CopyButton.svelte';
-	import { apiFetch } from '#lib/api/client.js';
-	import { toastError, toastInfo, toastPending } from '#lib/feedback.js';
-	import { formatDate, formatMoney } from '#lib/format.js';
+	import { apiDownload, apiFetch } from '#lib/api/client.js';
+	import { toastError, toastInfo, toastPending, toastSuccess } from '#lib/feedback.js';
+	import { downloadBlob, formatDate, formatMoney } from '#lib/format.js';
 	import type { ApiEnvelope, Settlement, SettlementItem } from '#lib/types.js';
 
 	const merchantId = $derived(page.data.activeMerchant?.merchant_id ?? null);
@@ -28,6 +29,7 @@
 	let selectedItems = $state<SettlementItem[]>([]);
 	let selectedOpen = $state(false);
 	let detailLoading = $state(false);
+	let exporting = $state(false);
 	let detailError = $state<unknown>(null);
 	let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -51,6 +53,20 @@
 			}
 		} finally {
 			if (!signal?.aborted && !silent) loading = false;
+		}
+	}
+
+	async function exportSettlements() {
+		if (!merchantId || exporting) return;
+		exporting = true;
+		try {
+			const blob = await apiDownload('/settlements/export', merchantId);
+			downloadBlob(blob, 'fluxpay-settlements.csv');
+			toastSuccess('Settlements CSV exported');
+		} catch (err) {
+			toastError(err, 'Could not export settlements');
+		} finally {
+			exporting = false;
 		}
 	}
 
@@ -130,6 +146,10 @@
 
 <PageHeader title="Settlements" description="Simulated settlements scheduled automatically from the verified provider report. Each capture settles at most once.">
 	{#snippet actions()}
+		<Button variant="outline" class="border-2 border-border shadow-brutal-sm" onclick={exportSettlements} disabled={exporting}>
+			{#if exporting}<Spinner data-icon="inline-start" />{:else}<DownloadIcon data-icon="inline-start" />{/if}
+			Export CSV
+		</Button>
 		<Button variant="outline" class="border-2 border-border shadow-brutal-sm" onclick={refresh} disabled={loading}>
 			<RefreshCwIcon data-icon="inline-start" />Refresh
 		</Button>

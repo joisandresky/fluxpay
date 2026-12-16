@@ -10,6 +10,7 @@ pub mod pg_payment_repo;
 pub mod pg_payouts;
 pub mod pg_provider_jobs;
 pub mod pg_refunds;
+pub mod pg_routing;
 pub mod pg_session_repo;
 pub mod pg_settlements;
 pub mod pg_user_repo;

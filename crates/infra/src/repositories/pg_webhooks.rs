@@ -1,3 +1,4 @@
+use chrono::Utc;
 use fluxpay_core::{
     application::{errors::CoreRepositoryError, ports::webhook_repo::WebhookRepository},
     domain::webhook::{
@@ -373,5 +374,86 @@ impl WebhookRepository for PgWebhookRepository {
         .map_err(db_error)?;
         tx.commit().await.map_err(db_error)?;
         Ok(Some(updated.into()))
+    }
+    async fn send_test_delivery(
+        &self,
+        merchant_id: &str,
+        endpoint_id: &str,
+        actor_id: Option<&str>,
+    ) -> Result<Option<WebhookDeliveryDetails>, CoreRepositoryError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let endpoint: Option<(bool, Option<chrono::DateTime<Utc>>)> = sqlx::query_as(
+            "SELECT enabled, deleted_at FROM webhook_endpoints
+             WHERE merchant_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(merchant_id)
+        .bind(endpoint_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        let Some((enabled, deleted_at)) = endpoint else {
+            return Ok(None);
+        };
+        if !enabled || deleted_at.is_some() {
+            return Err(CoreRepositoryError::StateConflict);
+        }
+        let event_id = Ulid::generate().to_string();
+        let delivery_id = Ulid::generate().to_string();
+        let payload = serde_json::json!({
+            "test": true,
+            "message": "FluxPay sandbox webhook test event",
+            "endpoint_id": endpoint_id,
+            "merchant_id": merchant_id,
+            "sent_at": Utc::now(),
+        });
+        sqlx::query(
+            "INSERT INTO outbox_events
+             (id, merchant_id, aggregate_type, aggregate_id, aggregate_version, event_type, payload, published_at)
+             VALUES ($1, $2, 'webhook_test', $1, 1, 'webhook.test', $3, now())",
+        )
+        .bind(&event_id)
+        .bind(merchant_id)
+        .bind(&payload)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        let row: DeliveryRow = sqlx::query_as(
+            "INSERT INTO webhook_deliveries
+             (id, endpoint_id, merchant_id, event_id, event_type, payload)
+             VALUES ($1, $2, $3, $4, 'webhook.test', $5)
+             RETURNING id, endpoint_id, event_id, event_type, status, attempts,
+                       last_status_code, last_error, created_at, updated_at, delivered_at",
+        )
+        .bind(&delivery_id)
+        .bind(endpoint_id)
+        .bind(merchant_id)
+        .bind(&event_id)
+        .bind(&payload)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        sqlx::query(
+            "INSERT INTO jobs (id, kind, logical_id, state, available_at)
+             VALUES ($1, 'WEBHOOK_DELIVERY', $2, 'READY', now())
+             ON CONFLICT (kind, logical_id) DO NOTHING",
+        )
+        .bind(Ulid::generate().to_string())
+        .bind(&delivery_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        record_audit(
+            &mut tx,
+            "MERCHANT",
+            actor_id,
+            "webhook.test_sent",
+            Some("webhook_endpoint"),
+            Some(endpoint_id),
+            None,
+            serde_json::json!({"delivery_id": delivery_id, "event_id": event_id}),
+        )
+        .await?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(Some(row.into()))
     }
 }

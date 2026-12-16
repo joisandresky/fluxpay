@@ -2,6 +2,8 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 pub struct CheckoutInfo {
+    #[serde(skip)]
+    pub merchant_id: String,
     pub order_ref: String,
     pub amount: i64,
     pub currency: String,

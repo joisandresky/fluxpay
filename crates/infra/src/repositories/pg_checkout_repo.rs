@@ -29,6 +29,7 @@ impl PgCheckoutRepository {
 
 #[derive(sqlx::FromRow)]
 struct CheckoutRow {
+    merchant_id: String,
     order_ref: String,
     amount: i64,
     currency: String,
@@ -42,6 +43,7 @@ struct CheckoutRow {
 impl From<CheckoutRow> for CheckoutInfo {
     fn from(row: CheckoutRow) -> Self {
         Self {
+            merchant_id: row.merchant_id,
             order_ref: row.order_ref,
             amount: row.amount,
             currency: row.currency,
@@ -58,7 +60,7 @@ impl From<CheckoutRow> for CheckoutInfo {
 impl CheckoutRepository for PgCheckoutRepository {
     async fn find(&self, token_hash: &str) -> Result<Option<CheckoutInfo>, CoreRepositoryError> {
         sqlx::query_as::<_, CheckoutRow>(
-            "SELECT intent.order_ref, intent.amount, intent.currency, intent.capture_mode,
+            "SELECT intent.merchant_id, intent.order_ref, intent.amount, intent.currency, intent.capture_mode,
                     intent.status, least(intent.expires_at, checkout.expires_at) AS expires_at,
                     op.request->>'method' AS method,
                     CASE WHEN op.request->>'method' IN ('VA_TEST', 'QR_TEST') THEN op.id END AS reference

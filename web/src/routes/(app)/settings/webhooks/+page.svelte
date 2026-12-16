@@ -81,6 +81,7 @@
 	let replayTarget = $state<WebhookDelivery | null>(null);
 	let replayOpen = $state(false);
 	let replaying = $state(false);
+	let testingEndpointId = $state<string | null>(null);
 
 	// Delivery filters + detail
 	let deliveryEndpointFilter = $state('');
@@ -318,6 +319,24 @@
 		}
 	}
 
+	async function sendTestEvent(endpoint: WebhookEndpoint) {
+		if (!merchantId || testingEndpointId) return;
+		testingEndpointId = endpoint.id;
+		try {
+			const response = await apiFetch<ApiEnvelope<WebhookDelivery>>(
+				`/webhook-endpoints/${encodeURIComponent(endpoint.id)}/test`,
+				{ merchantId, method: 'POST' }
+			);
+			toastPending('Test event queued', `Delivery ${response.data.id} sends event type webhook.test with the current signing secret.`);
+			tab = 'deliveries';
+			await reloadAll(true);
+		} catch (err) {
+			toastError(err, 'Could not send test event');
+		} finally {
+			testingEndpointId = null;
+		}
+	}
+
 	function applyDeliveryFilter(event: SubmitEvent) {
 		event.preventDefault();
 		appliedDeliveryFilter = { endpoint_id: deliveryEndpointFilter, event_type: deliveryTypeFilter };
@@ -440,6 +459,10 @@
 									<Table.Cell class="font-mono text-xs text-muted-foreground">{formatDate(endpoint.created_at)}</Table.Cell>
 									<Table.Cell>
 										<div class="flex flex-wrap justify-end gap-1">
+											<Button variant="outline" size="sm" class="border-2 border-border" disabled={!endpoint.enabled || testingEndpointId === endpoint.id} onclick={() => sendTestEvent(endpoint)}>
+												{#if testingEndpointId === endpoint.id}<Spinner data-icon="inline-start" />{:else}<SendIcon data-icon="inline-start" />{/if}
+												Send test
+											</Button>
 											<Button variant="outline" size="sm" class="border-2 border-border" onclick={() => openEdit(endpoint)}>Edit</Button>
 											<Button variant="outline" size="sm" class="border-2 border-border" onclick={() => { rotateTarget = endpoint; rotateOpen = true; }}>Rotate secret</Button>
 											<Button variant="destructive" size="sm" class="border-2 border-destructive" onclick={() => { deleteTarget = endpoint; deleteOpen = true; }}>Disable</Button>

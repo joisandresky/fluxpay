@@ -1,7 +1,7 @@
 use axum::{Json, extract::rejection::JsonRejection, http::StatusCode, response::IntoResponse};
 use fluxpay_core::application::{
     errors::{CoreRepositoryError, CoreUsecaseError},
-    ports::checkout_repo::CheckoutConfirmationError,
+    ports::{checkout_repo::CheckoutConfirmationError, routing_repo::RoutingError},
 };
 use std::error::Error;
 use thiserror::Error;
@@ -22,6 +22,12 @@ pub enum ApiError {
 
     #[error("state conflict")]
     StateConflict,
+
+    #[error("routing configuration version conflict")]
+    RoutingVersionConflict,
+
+    #[error("invalid routing configuration: {0}")]
+    InvalidRouting(String),
 
     #[error("invalid webhook request")]
     InvalidWebhookEndpoint,
@@ -143,6 +149,13 @@ impl IntoResponse for ApiError {
             ),
             Self::StateConflict => {
                 conflict("STATE_CONFLICT", "The resource is in a conflicting state")
+            }
+            Self::RoutingVersionConflict => conflict(
+                "ROUTING_VERSION_CONFLICT",
+                "Routing configuration version does not match the latest version",
+            ),
+            Self::InvalidRouting(message) => {
+                error_parts(StatusCode::BAD_REQUEST, "INVALID_ROUTING", message)
             }
             Self::InvalidWebhookEndpoint => error_parts(
                 StatusCode::BAD_REQUEST,
@@ -309,6 +322,21 @@ impl IntoResponse for ApiError {
             })),
         )
             .into_response()
+    }
+}
+
+impl From<RoutingError> for ApiError {
+    fn from(error: RoutingError) -> Self {
+        match error {
+            RoutingError::VersionConflict => Self::RoutingVersionConflict,
+            RoutingError::UnknownProvider(message) | RoutingError::InvalidRules(message) => {
+                Self::InvalidRouting(message)
+            }
+            RoutingError::Repository(CoreRepositoryError::Unavailable) => Self::Unavailable,
+            RoutingError::Repository(CoreRepositoryError::Conflict)
+            | RoutingError::Repository(CoreRepositoryError::StateConflict) => Self::StateConflict,
+            RoutingError::Repository(_) => Self::InternalError,
+        }
     }
 }
 

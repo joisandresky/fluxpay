@@ -7,6 +7,7 @@ pub mod ops;
 pub mod payment;
 pub mod payout;
 pub mod refund;
+pub mod routing;
 pub mod session;
 pub mod settlement;
 pub mod user;

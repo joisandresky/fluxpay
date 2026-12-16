@@ -203,11 +203,13 @@ export interface RoutingProvider {
 	id: string;
 	enabled: boolean;
 	priority: number;
+	overridden?: boolean;
 	capabilities: { method: string; capture_mode: string }[];
 }
 
 export interface RoutingView {
 	version: number;
+	source?: string;
 	selection: string;
 	providers: RoutingProvider[];
 }

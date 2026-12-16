@@ -33,3 +33,9 @@ The consumer:
 The `make dev-all` launcher creates an endpoint at `http://127.0.0.1:9090/webhook`, writes its one-time secret to `/tmp/fluxpay-local/webhook_secret.txt`, and starts this consumer with the matching secret.
 
 All data is fake and local. No real card, bank, or production provider credentials are used. See `docs/DEMO.md` for the full browser + API walkthrough.
+
+
+## Node.js webhook consumer and CLI
+
+- `node examples/merchant/webhook_consumer.mjs` listens on `POST /webhook` (default `127.0.0.1:9090`), verifies `FluxPay-Signature` over `timestamp + "." + raw_body` with 300 s tolerance, deduplicates `FluxPay-Event-Id`, and responds `200`. Requires `FLUXPAY_WEBHOOK_SECRET`.
+- `node examples/merchant/fluxpay-cli.mjs --help` provides a small dependency-free CLI for `create`, `status`, `confirm`, `refund`, `capture`, `cancel`, and `payout` using `API_BASE` and `API_KEY`. Example: `API_BASE=http://127.0.0.1:8088 API_KEY=... node examples/merchant/fluxpay-cli.mjs create --amount 150000 --order-ref cli-order-1`.

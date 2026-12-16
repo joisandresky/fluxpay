@@ -115,3 +115,12 @@ This runs the seeded owner/viewer/operator smoke against `http://localhost:5173`
 2. Click **New payment**, enter a unique order reference and amount (IDR), choose **Automatic** or **Manual** capture, and optionally add a description.
 3. The dialog validates fields inline, submits with a stable `Idempotency-Key`, and shows the server-returned 201 result with a copyable checkout URL and **Open checkout** link (no optimistic success).
 4. Reopen the list to see the new intent; **View payment** opens the timeline/detail. Viewers see a read-only notice and no create button; the API also rejects viewer writes with `403 OWNER_MEMBERSHIP_REQUIRED`.
+
+
+## Priority 2 product enhancements
+
+- **Routing management**: as owner open **Settings → Routing**, change provider priority/enabled overrides, save (`PUT /api/v1/routing` with version), and confirm the version increment/audit; viewers remain read-only.
+- **Manual capture/cancel**: create a `MANUAL` payment from the dashboard, confirm `CARD_TEST` at hosted checkout until `AUTHORIZED`, then use **Capture authorization** or **Cancel authorization** on payment detail (confirmation dialogs, `202` pending polling, no optimistic success).
+- **Webhook test event**: under **Settings → Webhooks → Endpoints**, click **Send test** on an enabled endpoint; a signed `webhook.test` delivery is queued and visible under Deliveries with attempts/status.
+- **CSV exports**: Payments, Refunds, Settlements and Payouts pages expose **Export CSV**; endpoints are formula-safe and tenant-scoped.
+- **CLI / Node consumer**: see `examples/merchant/README.md` for `fluxpay-cli.mjs` and `webhook_consumer.mjs`.

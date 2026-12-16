@@ -2,6 +2,7 @@ pub mod db;
 pub mod events;
 pub mod idempotency;
 pub mod ledger;
+pub mod merchant_routing;
 pub mod provider_callbacks;
 pub mod provider_result;
 pub mod provider_routing;

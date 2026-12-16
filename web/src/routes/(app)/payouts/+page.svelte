@@ -15,15 +15,16 @@
 	import HandCoinsIcon from '@lucide/svelte/icons/hand-coins';
 	import InfoIcon from '@lucide/svelte/icons/info';
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
+	import DownloadIcon from '@lucide/svelte/icons/download';
 	import PageHeader from '#lib/components/shared/PageHeader.svelte';
 	import Panel from '#lib/components/shared/Panel.svelte';
 	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
 	import ErrorAlert from '#lib/components/shared/ErrorAlert.svelte';
 	import CopyButton from '#lib/components/shared/CopyButton.svelte';
 	import { ApiError } from '#lib/api/errors.js';
-	import { apiFetch } from '#lib/api/client.js';
+	import { apiDownload, apiFetch } from '#lib/api/client.js';
 	import { toastError, toastInfo, toastPending, toastSuccess } from '#lib/feedback.js';
-	import { formatDate, formatMoney, idempotencyKey } from '#lib/format.js';
+	import { downloadBlob, formatDate, formatMoney, idempotencyKey } from '#lib/format.js';
 	import type { ApiEnvelope, BalanceSummary, Payout } from '#lib/types.js';
 
 	const merchantId = $derived(page.data.activeMerchant?.merchant_id ?? null);
@@ -43,6 +44,7 @@
 	let detailLoading = $state(false);
 	let detailError = $state<unknown>(null);
 	let timer: ReturnType<typeof setInterval> | undefined;
+	let exporting = $state(false);
 
 	async function load(id: string, silent = false, signal?: AbortSignal) {
 		if (!silent) {
@@ -65,6 +67,20 @@
 			}
 		} finally {
 			if (!signal?.aborted && !silent) loading = false;
+		}
+	}
+
+	async function exportPayouts() {
+		if (!merchantId || exporting) return;
+		exporting = true;
+		try {
+			const blob = await apiDownload('/payouts/export', merchantId);
+			downloadBlob(blob, 'fluxpay-payouts.csv');
+			toastSuccess('Payouts CSV exported');
+		} catch (err) {
+			toastError(err, 'Could not export payouts');
+		} finally {
+			exporting = false;
 		}
 	}
 
@@ -175,6 +191,10 @@
 
 <PageHeader title="Payouts" description="Request simulated payouts from settled available balance. Owner role is required for mutations.">
 	{#snippet actions()}
+		<Button variant="outline" class="border-2 border-border shadow-brutal-sm" onclick={exportPayouts} disabled={exporting}>
+			{#if exporting}<Spinner data-icon="inline-start" />{:else}<DownloadIcon data-icon="inline-start" />{/if}
+			Export CSV
+		</Button>
 		<Button variant="outline" class="border-2 border-border shadow-brutal-sm" onclick={refresh} disabled={loading}>
 			<RefreshCwIcon data-icon="inline-start" />Refresh
 		</Button>

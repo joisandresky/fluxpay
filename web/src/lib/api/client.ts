@@ -2,7 +2,7 @@ import { ApiError, parseApiError } from './errors';
 
 export interface ApiRequestOptions {
 	merchantId?: string | null;
-	method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+	method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 	body?: unknown;
 	idempotencyKey?: string;
 	signal?: AbortSignal;

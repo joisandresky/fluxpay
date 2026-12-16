@@ -51,7 +51,7 @@ const opsProviders = [
 	{ id: 'psp-a', base_url: 'http://127.0.0.1:8081', enabled: true, priority: 10, capabilities: [{ method: 'CARD_TEST', capture_mode: 'AUTOMATIC' }, { method: 'VA_TEST', capture_mode: 'AUTOMATIC' }, { method: 'QR_TEST', capture_mode: 'AUTOMATIC' }] },
 	{ id: 'psp-b', base_url: 'http://127.0.0.1:8082', enabled: true, priority: 20, capabilities: [{ method: 'CARD_TEST', capture_mode: 'AUTOMATIC' }, { method: 'VA_TEST', capture_mode: 'AUTOMATIC' }, { method: 'QR_TEST', capture_mode: 'AUTOMATIC' }] }
 ];
-const routing = { version: 1, selection: 'lowest_priority_then_provider_id', providers: opsProviders.map((p) => ({ id: p.id, enabled: p.enabled, priority: p.priority, capabilities: p.capabilities })) };
+let routing = { version: 1, source: 'environment', selection: 'lowest_priority_then_provider_id', providers: opsProviders.map((p) => ({ id: p.id, enabled: p.enabled, priority: p.priority, overridden: false, capabilities: p.capabilities })) };
 const providerJobs = [
 	{ operation_id: 'op-seed-1', provider_id: 'psp-a', operation_type: 'CHARGE', operation_status: 'UNKNOWN', state: 'RETRY_WAIT', attempts: 1, available_at: now(), lease_until: null }
 ];
@@ -65,6 +65,10 @@ function send(res, status, body, headers = {}) {
 	res.end(payload);
 }
 function ok(res, data, status = 200) { send(res, status, { success: true, data }); }
+function csv(res, filename, body) {
+	res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': `attachment; filename="${filename}"` });
+	res.end(body);
+}
 function fail(res, status, code, message) { send(res, status, { success: false, error: { code, message, request_id: nextId('req') } }); }
 function error(status, code, message) { const e = new Error(message); e.status = status; e.code = code; throw e; }
 
@@ -166,6 +170,14 @@ const server = http.createServer(async (req, res) => {
 	const method = req.method || 'GET';
 	try {
 		// Test-only helpers
+		if (method === 'POST' && path.startsWith('/__test/authorize/')) {
+			const payment = payments.get(path.split('/').pop());
+			if (!payment) error(404, 'NOT_FOUND', 'Payment not found');
+			payment.status = 'AUTHORIZED';
+			payment.version += 1;
+			payment.attempts.push({ id: nextId(), status: 'AUTHORIZED', created_at: now(), updated_at: now() });
+			return ok(res, paymentDetail(payment));
+		}
 		if (method === 'POST' && path.startsWith('/__test/capture/')) {
 			const payment = payments.get(path.split('/').pop());
 			if (!payment) error(404, 'NOT_FOUND', 'Payment not found');
@@ -319,6 +331,13 @@ const server = http.createServer(async (req, res) => {
 			}
 		}
 
+		if (method === 'GET' && path === '/api/v1/payments/export') {
+			const auth = merchantAuth(req, url, false);
+			const rows = [...payments.values()].filter((p) => p.merchant_id === auth.merchant_id);
+			const escape = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`;
+			const body = ['id,order_ref,amount,currency,status,created_at', ...rows.map((p) => [p.id, p.order_ref, p.amount, p.currency, p.status, p.created_at].map(escape).join(','))].join('\n') + '\n';
+			return csv(res, 'payments.csv', body);
+		}
 		if (method === 'POST' && path === '/api/v1/payments') {
 			const auth = merchantAuth(req, url, true);
 			if (auth.via === 'key' && !auth.key.scopes.includes('payments:write')) error(403, 'FORBIDDEN', 'Insufficient API key scope');
@@ -369,6 +388,58 @@ const server = http.createServer(async (req, res) => {
 			if (!payment || payment.merchant_id !== auth.merchant_id) error(404, 'NOT_FOUND', 'Data not found');
 			return ok(res, paymentDetail(payment));
 		}
+		if ((match = path.match(/^\/api\/v1\/payments\/([^/]+)\/capture$/)) && method === 'POST') {
+			const auth = merchantAuth(req, url, true);
+			if (auth.via === 'key' && !auth.key.scopes.includes('payments:write')) error(403, 'FORBIDDEN', 'Insufficient API key scope');
+			const payment = payments.get(match[1]);
+			if (!payment || payment.merchant_id !== auth.merchant_id) error(404, 'NOT_FOUND', 'Data not found');
+			if (payment.status !== 'AUTHORIZED') error(409, 'STATE_CONFLICT', 'The resource is in a conflicting state');
+			payment.status = 'PROCESSING';
+			payment.version += 1;
+			const operationId = nextId('opcap');
+			setTimeout(() => {
+				if (payment.status !== 'PROCESSING') return;
+				payment.status = 'SUCCEEDED';
+				payment.version += 1;
+				const attempt = payment.attempts.find((item) => item.status === 'AUTHORIZED');
+				const attemptId = attempt?.id ?? nextId();
+				if (attempt) { attempt.status = 'CAPTURED'; attempt.updated_at = now(); }
+				else payment.attempts.push({ id: attemptId, status: 'CAPTURED', created_at: now(), updated_at: now() });
+				payment.refundable_amount = payment.amount;
+				payment.settlement_summary = { settlement_state: 'PENDING', gross_amount: payment.amount, refunded_before_settlement: 0, settled_amount: 0, fee_amount: 0, net_amount: 0 };
+				const balance = balancesFor(payment.merchant_id);
+				balance.pending += payment.amount;
+				addLedger(payment.merchant_id, 'PAYMENT_ATTEMPT', attemptId, 'CAPTURE', 'MERCHANT_PENDING', 'CREDIT', payment.amount);
+			}, 600);
+			idempotency.set(`${auth.merchant_id}:capture:${payment.id}:${operationId}`, {});
+			return ok(res, { payment_id: payment.id, status: 'PROCESSING', operation_id: operationId }, 202);
+		}
+		if ((match = path.match(/^\/api\/v1\/payments\/([^/]+)\/cancel$/)) && method === 'POST') {
+			const auth = merchantAuth(req, url, true);
+			if (auth.via === 'key' && !auth.key.scopes.includes('payments:write')) error(403, 'FORBIDDEN', 'Insufficient API key scope');
+			const payment = payments.get(match[1]);
+			if (!payment || payment.merchant_id !== auth.merchant_id) error(404, 'NOT_FOUND', 'Data not found');
+			if (!['REQUIRES_PAYMENT', 'PROCESSING', 'AUTHORIZED'].includes(payment.status)) error(409, 'STATE_CONFLICT', 'The resource is in a conflicting state');
+			if (payment.status === 'REQUIRES_PAYMENT') {
+				payment.status = 'CANCELED';
+				payment.version += 1;
+				return ok(res, { payment_id: payment.id, status: 'CANCELED', operation_id: null });
+			}
+			const operationId = nextId('opvoid');
+			if (payment.status === 'AUTHORIZED') {
+				payment.status = 'PROCESSING';
+				payment.version += 1;
+				setTimeout(() => {
+					if (payment.status !== 'PROCESSING') return;
+					payment.status = 'CANCELED';
+					payment.version += 1;
+					const attempt = payment.attempts.find((item) => item.status === 'AUTHORIZED');
+					if (attempt) { attempt.status = 'VOIDED'; attempt.updated_at = now(); }
+				}, 500);
+				return ok(res, { payment_id: payment.id, status: 'PROCESSING', operation_id: operationId }, 202);
+			}
+			return ok(res, { payment_id: payment.id, status: payment.status, operation_id: null });
+		}
 		if ((match = path.match(/^\/api\/v1\/payments\/([^/]+)\/refunds$/)) && method === 'POST') {
 			const auth = merchantAuth(req, url, true);
 			const payment = payments.get(match[1]);
@@ -406,6 +477,12 @@ const server = http.createServer(async (req, res) => {
 			}, 500);
 			return ok(res, refund, 202);
 		}
+		if (method === 'GET' && path === '/api/v1/refunds/export') {
+			const auth = merchantAuth(req, url, false);
+			const rows = [...refunds.values()].filter((r) => r.merchant_id === auth.merchant_id);
+			const body = ['id,payment_id,amount,currency,status,created_at', ...rows.map((r) => [r.id, r.payment_id, r.amount, r.currency, r.status, r.created_at].join(','))].join('\n') + '\n';
+			return csv(res, 'refunds.csv', body);
+		}
 		if (method === 'GET' && path === '/api/v1/refunds') {
 			const auth = merchantAuth(req, url, false);
 			const filter = url.searchParams.get('payment_id');
@@ -435,6 +512,12 @@ const server = http.createServer(async (req, res) => {
 			const csv = ['entry_id,journal_id,source_type,source_id,posting_kind,account_type,direction,amount,currency,created_at', ...rows].join('\n') + '\n';
 			res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="ledger.csv"', 'cache-control': 'no-store', 'x-request-id': nextId('req') });
 			return res.end(csv);
+		}
+		if (method === 'GET' && path === '/api/v1/settlements/export') {
+			const auth = merchantAuth(req, url, false);
+			const rows = settlements.filter((x) => x.merchant_id === auth.merchant_id);
+			const body = ['id,provider_id,eligible_amount,fee_amount,net_amount,status', ...rows.map((x) => [x.id, x.provider_id, x.eligible_amount, x.fee_amount, x.net_amount, x.status].join(','))].join('\n') + '\n';
+			return csv(res, 'settlements.csv', body);
 		}
 		if (method === 'GET' && path === '/api/v1/settlements') {
 			const auth = merchantAuth(req, url, false);
@@ -476,6 +559,12 @@ const server = http.createServer(async (req, res) => {
 			}, 500);
 			return ok(res, payout, 202);
 		}
+		if (method === 'GET' && path === '/api/v1/payouts/export') {
+			const auth = merchantAuth(req, url, false);
+			const rows = [...payouts.values()].filter((x) => x.merchant_id === auth.merchant_id);
+			const body = ['id,amount,currency,status,created_at', ...rows.map((x) => [x.id, x.amount, x.currency, x.status, x.created_at].join(','))].join('\n') + '\n';
+			return csv(res, 'payouts.csv', body);
+		}
 		if (method === 'GET' && path === '/api/v1/payouts') {
 			const auth = merchantAuth(req, url, false);
 			const list = [...payouts.values()].filter((p) => p.merchant_id === auth.merchant_id).sort((a, b) => (b.created_at + b.id).localeCompare(a.created_at + a.id));
@@ -511,6 +600,29 @@ const server = http.createServer(async (req, res) => {
 			merchantAuth(req, url, false);
 			return ok(res, routing);
 		}
+		if (method === 'PUT' && path === '/api/v1/routing') {
+			const auth = merchantAuth(req, url, true);
+			if (auth.via === 'key' && !auth.key.scopes.includes('payments:write')) error(403, 'FORBIDDEN', 'Insufficient API key scope');
+			const body = await readBody(req);
+			if (!body || body.version !== routing.version) error(409, 'ROUTING_VERSION_CONFLICT', 'Routing configuration version does not match the latest version');
+			if (!Array.isArray(body.rules) || body.rules.length !== routing.providers.length) error(400, 'INVALID_ROUTING', 'rules must include every configured provider');
+			if (body.rules.some((rule) => !routing.providers.some((provider) => provider.id === rule.provider_id))) error(400, 'INVALID_ROUTING', 'unknown routing provider');
+			if (body.rules.some((rule) => !Number.isInteger(rule.priority) || rule.priority < 0 || rule.priority > 1000000)) error(400, 'INVALID_ROUTING', 'priority must be between 0 and 1000000');
+			if (!body.rules.some((rule) => rule.enabled)) error(400, 'INVALID_ROUTING', 'at least one provider must remain enabled');
+			routing = {
+				version: routing.version + 1,
+				source: 'merchant',
+				selection: 'lowest_priority_then_provider_id',
+				providers: routing.providers
+					.map((provider) => {
+						const rule = body.rules.find((item) => item.provider_id === provider.id);
+						return { ...provider, enabled: Boolean(rule.enabled), priority: rule.priority, overridden: true };
+					})
+					.sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id))
+			};
+			opsAudit.unshift({ id: nextId(), actor_type: 'MERCHANT', actor_id: auth.user?.id ?? auth.key?.id ?? null, action: 'routing.updated', resource_type: 'merchant_routing_config', resource_id: auth.merchant_id, reason: null, metadata: { version: routing.version }, created_at: now() });
+			return ok(res, routing);
+		}
 
 		// Webhooks
 		if (path === '/api/v1/webhook-endpoints' && method === 'GET') {
@@ -537,6 +649,27 @@ const server = http.createServer(async (req, res) => {
 				]
 			});
 			return ok(res, { ...endpoint, secret }, 201);
+		}
+		if ((match = path.match(/^\/api\/v1\/webhook-endpoints\/([^/]+)\/test$/)) && method === 'POST') {
+			const auth = merchantAuth(req, url, true);
+			const endpoint = webhookEndpoints.get(match[1]);
+			if (!endpoint || endpoint.merchant_id !== auth.merchant_id) error(404, 'NOT_FOUND', 'Data not found');
+			if (!endpoint.enabled) error(409, 'STATE_CONFLICT', 'The resource is in a conflicting state');
+			const delivery = {
+				id: nextId('del'), endpoint_id: endpoint.id, merchant_id: auth.merchant_id, event_id: nextId('evt'),
+				event_type: 'webhook.test', status: 'PENDING', attempts: 0, last_status_code: null, last_error: null,
+				created_at: now(), updated_at: now(), delivered_at: null, attemptsHistory: []
+			};
+			deliveries.unshift(delivery);
+			setTimeout(() => {
+				delivery.status = 'SUCCEEDED';
+				delivery.attempts = 1;
+				delivery.last_status_code = 200;
+				delivery.updated_at = now();
+				delivery.delivered_at = now();
+				delivery.attemptsHistory.push({ id: nextId('att'), delivery_id: delivery.id, attempt_no: 1, outcome: 'DELIVERED', status_code: 200, error: null, duration_ms: 12, created_at: now() });
+			}, 400);
+			return ok(res, delivery, 202);
 		}
 		if ((match = path.match(/^\/api\/v1\/webhook-endpoints\/([^/]+)\/rotate-secret$/)) && method === 'POST') {
 			const auth = merchantAuth(req, url, true);

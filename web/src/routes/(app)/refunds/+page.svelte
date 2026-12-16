@@ -13,14 +13,15 @@
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
+	import DownloadIcon from '@lucide/svelte/icons/download';
 	import PageHeader from '#lib/components/shared/PageHeader.svelte';
 	import Panel from '#lib/components/shared/Panel.svelte';
 	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
 	import ErrorAlert from '#lib/components/shared/ErrorAlert.svelte';
 	import CopyButton from '#lib/components/shared/CopyButton.svelte';
-	import { apiFetch } from '#lib/api/client.js';
-	import { toastError, toastInfo } from '#lib/feedback.js';
-	import { formatDate, formatMoney } from '#lib/format.js';
+	import { apiDownload, apiFetch } from '#lib/api/client.js';
+	import { toastError, toastInfo, toastSuccess } from '#lib/feedback.js';
+	import { downloadBlob, formatDate, formatMoney } from '#lib/format.js';
 	import type { ApiEnvelope, Refund } from '#lib/types.js';
 
 	const merchantId = $derived(page.data.activeMerchant?.merchant_id ?? null);
@@ -33,6 +34,7 @@
 	let selectedOpen = $state(false);
 	let detailLoading = $state(false);
 	let detailError = $state<unknown>(null);
+	let exporting = $state(false);
 	let timer: ReturnType<typeof setInterval> | undefined;
 
 	async function load(id: string, paymentFilter: string, silent = false, signal?: AbortSignal) {
@@ -73,6 +75,22 @@
 	function clearFilter() {
 		draftPaymentId = '';
 		appliedPaymentId = '';
+	}
+
+	async function exportRefunds() {
+		if (!merchantId || exporting) return;
+		exporting = true;
+		try {
+			const params = new URLSearchParams();
+			if (appliedPaymentId) params.set('payment_id', appliedPaymentId);
+			const blob = await apiDownload(`/refunds/export?${params.toString()}`, merchantId);
+			downloadBlob(blob, 'fluxpay-refunds.csv');
+			toastSuccess('Refunds CSV exported');
+		} catch (err) {
+			toastError(err, 'Could not export refunds');
+		} finally {
+			exporting = false;
+		}
 	}
 
 	async function openDetail(refund: Refund) {
@@ -151,6 +169,10 @@
 
 <PageHeader title="Refunds" description="Refund requests for the active merchant. Pending refunds keep their reserved capacity until the provider confirms or fails.">
 	{#snippet actions()}
+		<Button variant="outline" class="border-2 border-border shadow-brutal-sm" onclick={exportRefunds} disabled={exporting}>
+			{#if exporting}<Spinner data-icon="inline-start" />{:else}<DownloadIcon data-icon="inline-start" />{/if}
+			Export CSV
+		</Button>
 		<Button variant="outline" class="border-2 border-border shadow-brutal-sm" onclick={() => merchantId && load(merchantId, appliedPaymentId)} disabled={loading}>
 			<RefreshCwIcon data-icon="inline-start" />Refresh
 		</Button>

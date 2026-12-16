@@ -9,6 +9,7 @@ pub mod payment_repo;
 pub mod payout_repo;
 pub mod provider_inbox;
 pub mod refund_repo;
+pub mod routing_repo;
 pub mod session_repo;
 pub mod session_tokenizer;
 pub mod settlement_repo;

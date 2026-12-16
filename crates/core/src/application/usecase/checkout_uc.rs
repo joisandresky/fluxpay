@@ -49,18 +49,20 @@ impl CheckoutUsecase {
             } else {
                 CaptureMode::Automatic
             };
-            methods.extend(
-                [
-                    PaymentMethod::CardTest,
-                    PaymentMethod::VaTest,
-                    PaymentMethod::QrTest,
-                ]
-                .into_iter()
-                .filter(|method| {
-                    mode == CaptureMode::Automatic || *method == PaymentMethod::CardTest
-                })
-                .filter(|method| self.routing.supports(*method, mode)),
-            );
+            for method in [
+                PaymentMethod::CardTest,
+                PaymentMethod::VaTest,
+                PaymentMethod::QrTest,
+            ] {
+                if (mode == CaptureMode::Automatic || method == PaymentMethod::CardTest)
+                    && self
+                        .routing
+                        .supports(&checkout.merchant_id, method, mode)
+                        .await?
+                {
+                    methods.push(method);
+                }
+            }
         }
 
         Ok(CheckoutContext { checkout, methods })

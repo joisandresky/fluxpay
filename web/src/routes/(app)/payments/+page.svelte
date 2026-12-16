@@ -18,6 +18,7 @@
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
+	import DownloadIcon from '@lucide/svelte/icons/download';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import InfoIcon from '@lucide/svelte/icons/info';
 	import PageHeader from '#lib/components/shared/PageHeader.svelte';
@@ -26,9 +27,9 @@
 	import ErrorAlert from '#lib/components/shared/ErrorAlert.svelte';
 	import CopyButton from '#lib/components/shared/CopyButton.svelte';
 	import { ApiError } from '#lib/api/errors.js';
-	import { apiFetch } from '#lib/api/client.js';
+	import { apiDownload, apiFetch } from '#lib/api/client.js';
 	import { toastError, toastSuccess } from '#lib/feedback.js';
-	import { formatDate, formatMoney, idempotencyKey, statusLabel } from '#lib/format.js';
+	import { downloadBlob, formatDate, formatMoney, idempotencyKey, statusLabel } from '#lib/format.js';
 	import type { ApiEnvelope, Payment, PaymentCreated } from '#lib/types.js';
 
 	const merchantId = $derived(page.data.activeMerchant?.merchant_id ?? null);
@@ -44,6 +45,7 @@
 	let error = $state<unknown>(null);
 	let validationError = $state<string | null>(null);
 	let lastLoadedKey = $state('');
+	let exporting = $state(false);
 
 	let createOpen = $state(false);
 	let orderRef = $state('');
@@ -167,6 +169,22 @@
 		pageIndex -= 1;
 	}
 
+	async function exportPayments() {
+		if (!merchantId || exporting) return;
+		exporting = true;
+		try {
+			const params = new URLSearchParams(queryFor(applied, null));
+			params.delete('limit');
+			const blob = await apiDownload(`/payments/export?${params.toString()}`, merchantId);
+			downloadBlob(blob, 'fluxpay-payments.csv');
+			toastSuccess('Payments CSV exported');
+		} catch (err) {
+			toastError(err, 'Could not export payments');
+		} finally {
+			exporting = false;
+		}
+	}
+
 	function openCreate() {
 		orderRef = '';
 		amountInput = '';
@@ -260,6 +278,10 @@
 
 <PageHeader title="Payments" description="Payment intents for the active merchant. Create intents from the dashboard or the merchant API.">
 	{#snippet actions()}
+		<Button variant="outline" class="border-2 border-border shadow-brutal-sm" onclick={exportPayments} disabled={exporting}>
+			{#if exporting}<Spinner data-icon="inline-start" />{:else}<DownloadIcon data-icon="inline-start" />{/if}
+			Export CSV
+		</Button>
 		{#if role === 'owner'}
 			<Button class="nb-press border-2 border-border shadow-brutal-sm" onclick={openCreate}>
 				<PlusIcon data-icon="inline-start" />New payment

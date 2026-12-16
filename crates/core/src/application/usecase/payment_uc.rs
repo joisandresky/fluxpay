@@ -13,6 +13,7 @@ use crate::{
         CreatePayment, NewPaymentIntent, PaymentCreated, PaymentCreationActor, PaymentCursor,
         PaymentDetail, PaymentDetails, PaymentFilters,
     },
+    utils::csv::escape_csv_cell,
 };
 
 pub struct PaymentUsecase {
@@ -104,5 +105,52 @@ impl PaymentUsecase {
         };
 
         Ok((payments, cursor))
+    }
+
+    pub async fn export_csv(
+        &self,
+        merchant_id: &str,
+        mut filters: PaymentFilters,
+    ) -> Result<String, CoreUsecaseError> {
+        filters.limit = 100;
+        filters.cursor = None;
+        let mut csv = String::from(
+            "id,order_ref,amount,currency,capture_mode,description,status,version,created_at,expires_at\n",
+        );
+        let mut exported = 0usize;
+        loop {
+            let (rows, cursor) = self.list(merchant_id, &filters).await?;
+            for row in rows {
+                let cells = [
+                    row.id,
+                    row.order_ref,
+                    row.amount.to_string(),
+                    row.currency,
+                    row.capture_mode,
+                    row.description.unwrap_or_default(),
+                    row.status,
+                    row.version.to_string(),
+                    row.created_at.to_rfc3339(),
+                    row.expires_at.to_rfc3339(),
+                ];
+                csv.push_str(
+                    &cells
+                        .iter()
+                        .map(|cell| escape_csv_cell(cell))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                );
+                csv.push('\n');
+                exported += 1;
+                if exported >= 10_000 {
+                    return Ok(csv);
+                }
+            }
+            match cursor {
+                Some(cursor) => filters.cursor = Some(cursor),
+                None => break,
+            }
+        }
+        Ok(csv)
     }
 }

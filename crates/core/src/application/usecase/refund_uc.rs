@@ -5,6 +5,7 @@ use validator::Validate;
 use crate::{
     application::{errors::CoreUsecaseError, ports::refund_repo::RefundRepository},
     domain::refund::{CreateRefund, RefundDetails},
+    utils::csv::escape_csv_cell,
 };
 
 pub struct RefundUsecase {
@@ -52,5 +53,38 @@ impl RefundUsecase {
         payment_id: Option<&str>,
     ) -> Result<Vec<RefundDetails>, CoreUsecaseError> {
         Ok(self.repository.list(merchant_id, payment_id).await?)
+    }
+
+    pub async fn export_csv(
+        &self,
+        merchant_id: &str,
+        payment_id: Option<&str>,
+    ) -> Result<String, CoreUsecaseError> {
+        let refunds = self.repository.list(merchant_id, payment_id).await?;
+        let mut csv = String::from(
+            "id,payment_id,amount,currency,reason,status,funding_bucket,created_at,updated_at\n",
+        );
+        for refund in refunds {
+            let cells = [
+                refund.id,
+                refund.payment_id,
+                refund.amount.to_string(),
+                refund.currency,
+                refund.reason.unwrap_or_default(),
+                refund.status,
+                refund.funding_bucket,
+                refund.created_at.to_rfc3339(),
+                refund.updated_at.to_rfc3339(),
+            ];
+            csv.push_str(
+                &cells
+                    .iter()
+                    .map(|cell| escape_csv_cell(cell))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            csv.push('\n');
+        }
+        Ok(csv)
     }
 }

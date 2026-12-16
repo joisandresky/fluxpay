@@ -19,12 +19,13 @@ use crate::{
     },
     handlers::payment_handler::idempotency_key,
     state::AppState,
-    utils::response::SuccessResponse,
+    utils::response::{SuccessResponse, csv_response},
 };
 
 pub fn build_refund_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(list_refunds))
+        .route("/export", get(export_refunds))
         .route("/{id}", get(get_refund))
 }
 
@@ -59,6 +60,19 @@ async fn list_refunds(
         .list(&key.merchant_id, query.payment_id.as_deref())
         .await?;
     Ok(Json(ListResponse::new(refunds)))
+}
+
+async fn export_refunds(
+    State(state): State<Arc<AppState>>,
+    RefundReader(auth): RefundReader,
+    query: Result<Query<RefundQuery>, QueryRejection>,
+) -> Result<axum::response::Response, ApiError> {
+    let Query(query) = query.map_err(|_| ApiError::InvalidQuery)?;
+    let csv = state
+        .refund_uc
+        .export_csv(&auth.merchant_id, query.payment_id.as_deref())
+        .await?;
+    Ok(csv_response(csv, "refunds.csv"))
 }
 
 async fn get_refund(

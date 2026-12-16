@@ -589,6 +589,74 @@ async fn dashboard_dual_auth_analytics_detail_routing_and_csrf(pool: PgPool) {
     .await;
     assert_eq!(created.status, StatusCode::CREATED);
     assert!(created.body["data"]["secret"].is_string());
+    let endpoint_id = created.body["data"]["id"].as_str().unwrap().to_owned();
+    let test_path =
+        format!("/api/v1/webhook-endpoints/{endpoint_id}/test?merchant_id={merchant_id}");
+    let no_origin_test = request(
+        &app,
+        Method::POST,
+        &test_path,
+        Some(&owner),
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(no_origin_test.status, StatusCode::FORBIDDEN);
+    assert_eq!(no_origin_test.body["error"]["code"], "CSRF_ORIGIN_DENIED");
+    let viewer_test = request(
+        &app,
+        Method::POST,
+        &test_path,
+        Some(&viewer),
+        None,
+        Some(ORIGIN),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(viewer_test.status, StatusCode::FORBIDDEN);
+    let queued_test = request(
+        &app,
+        Method::POST,
+        &test_path,
+        Some(&owner),
+        None,
+        Some(ORIGIN),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        queued_test.status,
+        StatusCode::ACCEPTED,
+        "{}",
+        queued_test.body
+    );
+    assert_eq!(queued_test.body["data"]["event_type"], "webhook.test");
+    let delivery_id = queued_test.body["data"]["id"].as_str().unwrap().to_owned();
+    let test_rows: (String, String) = sqlx::query_as(
+        "SELECT d.event_type, j.kind
+         FROM webhook_deliveries d JOIN jobs j ON j.logical_id = d.id
+         WHERE d.id = $1",
+    )
+    .bind(&delivery_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        test_rows,
+        ("webhook.test".into(), "WEBHOOK_DELIVERY".into())
+    );
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE action = 'webhook.test_sent' AND resource_id = $1",
+    )
+    .bind(&endpoint_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audit_count, 1);
 
     // Dashboard payment creation now supports owner session + merchant_id + Origin (post-M11).
     let session_create = request(
@@ -905,4 +973,176 @@ async fn dashboard_owner_creates_payment_with_session_csrf_and_idempotency(pool:
         .unwrap();
     assert_eq!(count, 2);
     let _ = viewer_id;
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn dashboard_owner_capture_and_cancel_with_session_csrf(pool: PgPool) {
+    let origins = vec![ORIGIN.parse().unwrap()];
+    let state = Arc::new(AppState::new_with_config(
+        &pool,
+        "local",
+        origins.clone(),
+        "http://localhost:5173",
+        ENC,
+        routing(),
+        0,
+        vec![],
+        None,
+    ));
+    let app = build_routes(origins).with_state(state);
+
+    let (_, owner) = create_account(&app, "owner-action@example.test").await;
+    let (_, viewer) = create_account(&app, "viewer-action@example.test").await;
+    let (_, outsider) = create_account(&app, "outsider-action@example.test").await;
+    let merchant_id = create_merchant(&app, &owner, "action-shop@example.test").await;
+    assert_eq!(
+        request(
+            &app,
+            Method::POST,
+            &format!("/api/v1/merchants/{merchant_id}/members"),
+            Some(&owner),
+            None,
+            Some(ORIGIN),
+            None,
+            Some(json!({"email": "viewer-action@example.test"})),
+        )
+        .await
+        .status,
+        StatusCode::CREATED
+    );
+
+    for (intent_id, provider_ref) in [("sess-cap", "auth-cap"), ("sess-cancel", "auth-cancel")] {
+        let attempt_id = format!("{intent_id}-attempt");
+        let op_id = format!("{intent_id}-auth");
+        sqlx::query(
+            "INSERT INTO payment_intents
+             (id, merchant_id, order_ref, amount, currency, capture_mode, status, version, expires_at)
+             VALUES ($1, $2, $1, 25000, 'IDR', 'MANUAL', 'AUTHORIZED', 2, now() + interval '1 hour')",
+        )
+        .bind(intent_id)
+        .bind(&merchant_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO payment_attempts (id, payment_intent_id, status)
+             VALUES ($1, $2, 'AUTHORIZED')",
+        )
+        .bind(&attempt_id)
+        .bind(intent_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO provider_operations
+             (id, attempt_id, provider_id, provider_origin, routing_version, routing_reason, request,
+              status, provider_ref, provider_version)
+             VALUES ($1, $2, 'psp-a', 'http://127.0.0.1:9999', 1, 'seeded',
+                     jsonb_build_object('operation_id', $1::text, 'type', 'AUTHORIZE',
+                       'merchant_ref', $3, 'amount', 25000, 'currency', 'IDR', 'method', 'CARD_TEST'),
+                     'SUCCEEDED', $4, 1)",
+        )
+        .bind(&op_id)
+        .bind(&attempt_id)
+        .bind(&merchant_id)
+        .bind(provider_ref)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO provider_jobs (operation_id, state) VALUES ($1, 'DONE')")
+            .bind(&op_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    let capture_path = format!("/api/v1/payments/sess-cap/capture?merchant_id={merchant_id}");
+    let no_origin = request(
+        &app,
+        Method::POST,
+        &capture_path,
+        Some(&owner),
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(no_origin.status, StatusCode::FORBIDDEN);
+    assert_eq!(no_origin.body["error"]["code"], "CSRF_ORIGIN_DENIED");
+    let viewer_attempt = request(
+        &app,
+        Method::POST,
+        &capture_path,
+        Some(&viewer),
+        None,
+        Some(ORIGIN),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(viewer_attempt.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        viewer_attempt.body["error"]["code"],
+        "OWNER_MEMBERSHIP_REQUIRED"
+    );
+    assert_eq!(
+        request(
+            &app,
+            Method::POST,
+            &capture_path,
+            Some(&outsider),
+            None,
+            Some(ORIGIN),
+            None,
+            None,
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    let captured = request(
+        &app,
+        Method::POST,
+        &capture_path,
+        Some(&owner),
+        None,
+        Some(ORIGIN),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(captured.status, StatusCode::ACCEPTED, "{}", captured.body);
+    assert!(captured.body["data"]["operation_id"].is_string());
+    let cap_kind: String = sqlx::query_scalar(
+        "SELECT request->>'type' FROM provider_operations
+         WHERE attempt_id = 'sess-cap-attempt' AND request->>'type' = 'CAPTURE'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(cap_kind, "CAPTURE");
+
+    let cancel_path = format!("/api/v1/payments/sess-cancel/cancel?merchant_id={merchant_id}");
+    let cancelled = request(
+        &app,
+        Method::POST,
+        &cancel_path,
+        Some(&owner),
+        None,
+        Some(ORIGIN),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(cancelled.status, StatusCode::ACCEPTED, "{}", cancelled.body);
+    assert!(cancelled.body["data"]["operation_id"].is_string());
+    let void_kind: String = sqlx::query_scalar(
+        "SELECT request->>'type' FROM provider_operations
+         WHERE attempt_id = 'sess-cancel-attempt' AND request->>'type' = 'VOID'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(void_kind, "VOID");
 }

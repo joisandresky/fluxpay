@@ -18,12 +18,13 @@ use crate::{
     },
     handlers::payment_handler::idempotency_key,
     state::AppState,
-    utils::response::SuccessResponse,
+    utils::response::{SuccessResponse, csv_response},
 };
 
 pub fn build_payout_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(list_payouts).post(create_payout))
+        .route("/export", get(export_payouts))
         .route("/{id}", get(get_payout))
 }
 
@@ -47,6 +48,14 @@ async fn list_payouts(
 ) -> Result<Json<ListResponse<PayoutDetails>>, ApiError> {
     let payouts = state.payout_uc.list(&key.merchant_id).await?;
     Ok(Json(ListResponse::new(payouts)))
+}
+
+async fn export_payouts(
+    State(state): State<Arc<AppState>>,
+    PayoutReader(auth): PayoutReader,
+) -> Result<axum::response::Response, ApiError> {
+    let csv = state.payout_uc.export_csv(&auth.merchant_id).await?;
+    Ok(csv_response(csv, "payouts.csv"))
 }
 
 async fn get_payout(

@@ -5,6 +5,7 @@ use validator::Validate;
 use crate::{
     application::{errors::CoreUsecaseError, ports::payout_repo::PayoutRepository},
     domain::payout::{CreatePayout, PayoutDetails},
+    utils::csv::escape_csv_cell,
 };
 
 pub struct PayoutUsecase {
@@ -42,5 +43,29 @@ impl PayoutUsecase {
 
     pub async fn list(&self, merchant_id: &str) -> Result<Vec<PayoutDetails>, CoreUsecaseError> {
         Ok(self.repository.list(merchant_id).await?)
+    }
+
+    pub async fn export_csv(&self, merchant_id: &str) -> Result<String, CoreUsecaseError> {
+        let payouts = self.repository.list(merchant_id).await?;
+        let mut csv = String::from("id,amount,currency,status,created_at,updated_at\n");
+        for payout in payouts {
+            let cells = [
+                payout.id,
+                payout.amount.to_string(),
+                payout.currency,
+                payout.status,
+                payout.created_at.to_rfc3339(),
+                payout.updated_at.to_rfc3339(),
+            ];
+            csv.push_str(
+                &cells
+                    .iter()
+                    .map(|cell| escape_csv_cell(cell))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            csv.push('\n');
+        }
+        Ok(csv)
     }
 }

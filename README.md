@@ -1,6 +1,6 @@
 # FluxPay
 
-FluxPay is a self-hosted sandbox payment orchestration and simulated accounting platform built with Rust, PostgreSQL, SvelteKit and mock PSPs. It implements dashboard payment creation, hosted checkout, durable provider processing and callbacks, refunds, double-entry ledger and balances, fee-aware settlements, payouts, signed merchant webhooks, reconciliation/operator tooling, observability, and a multi-instance-safe deployment. FluxPay is a sandbox for learning and testing flows; it is not a production payment processor and must not be used with real card/bank data.
+FluxPay is a self-hosted sandbox payment orchestration and simulated accounting platform built with Rust, PostgreSQL, SvelteKit and mock PSPs. It implements dashboard payment creation and manual capture/cancel, per-merchant routing management, hosted checkout, durable provider processing and callbacks, refunds, double-entry ledger and balances, fee-aware settlements, payouts, signed merchant webhooks, reconciliation/operator tooling, observability, and a multi-instance-safe deployment. FluxPay is a sandbox for learning and testing flows; it is not a production payment processor and must not be used with real card/bank data.
 
 ## Quick start
 
@@ -18,7 +18,7 @@ After the Compose stack starts, credentials/secrets are written to `.fluxpay-com
 
 - [Architecture overview](docs/ARCHITECTURE.md)
 - [OpenAPI 3.1 contract](docs/openapi.yaml)
-- [Demo guide and screenshots](docs/DEMO.md)
+- [Demo guide and screenshots](docs/DEMO.md) and [changelog](CHANGELOG.md)
 - [Backup and restore](docs/BACKUP.md)
 - [Observability](docs/OBSERVABILITY.md) and [multi-instance deployment](docs/MULTI_INSTANCE.md)
 - [Security review](docs/SECURITY_REVIEW.md), [testing guide](docs/TESTING.md), [requirements audit](docs/REQUIREMENTS_AUDIT.md) and [versioning](docs/VERSIONING.md)

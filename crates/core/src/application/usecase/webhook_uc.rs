@@ -152,6 +152,18 @@ impl WebhookUsecase {
             .ok_or(CoreUsecaseError::NotFound)
     }
 
+    pub async fn send_test_delivery(
+        &self,
+        merchant_id: &str,
+        endpoint_id: &str,
+        actor_id: Option<&str>,
+    ) -> Result<WebhookDeliveryDetails, CoreUsecaseError> {
+        self.repository
+            .send_test_delivery(merchant_id, endpoint_id, actor_id)
+            .await?
+            .ok_or(CoreUsecaseError::NotFound)
+    }
+
     fn validate_url(&self, raw: &str) -> Result<(), CoreRepositoryError> {
         if raw.len() > 2048 || raw.chars().any(char::is_whitespace) {
             return Err(CoreRepositoryError::WebhookUrlNotAllowed);

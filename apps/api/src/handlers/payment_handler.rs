@@ -22,16 +22,17 @@ use crate::{
     dto::payment::{PaymentList, PaymentQuery},
     errors::ApiError,
     extractors::{
-        payment_auth::{PaymentCreator, PaymentReader, PaymentWriter},
+        payment_auth::{PaymentReader, PaymentWriter},
         request::ReqJson,
     },
     state::AppState,
-    utils::response::SuccessResponse,
+    utils::response::{SuccessResponse, csv_response},
 };
 
 pub fn build_payment_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(list_payments).post(create_payment))
+        .route("/export", get(export_payments))
         .route("/{id}", get(get_payment))
         .route("/{id}/capture", post(capture_payment))
         .route("/{id}/cancel", post(cancel_payment))
@@ -79,15 +80,15 @@ fn map_action_error(error: EnqueuePaymentError) -> ApiError {
 
 async fn capture_payment(
     State(state): State<Arc<AppState>>,
-    PaymentWriter(key): PaymentWriter,
+    PaymentWriter(auth): PaymentWriter,
     Path(id): Path<String>,
 ) -> Result<(StatusCode, SuccessResponse<PaymentActionResult>), ApiError> {
     let operation_id = state
         .provider_jobs
-        .enqueue_capture(&key.merchant_id, &id)
+        .enqueue_capture(&auth.merchant_id, &id)
         .await
         .map_err(map_action_error)?;
-    let payment = state.payment_uc.get(&key.merchant_id, &id).await?;
+    let payment = state.payment_uc.get(&auth.merchant_id, &id).await?;
     Ok((
         StatusCode::ACCEPTED,
         SuccessResponse::new(PaymentActionResult {
@@ -100,15 +101,15 @@ async fn capture_payment(
 
 async fn cancel_payment(
     State(state): State<Arc<AppState>>,
-    PaymentWriter(key): PaymentWriter,
+    PaymentWriter(auth): PaymentWriter,
     Path(id): Path<String>,
 ) -> Result<(StatusCode, SuccessResponse<PaymentActionResult>), ApiError> {
     let operation_id = state
         .provider_jobs
-        .close_payment(&key.merchant_id, &id, PaymentClosure::Cancel)
+        .close_payment(&auth.merchant_id, &id, PaymentClosure::Cancel)
         .await
         .map_err(map_action_error)?;
-    let payment = state.payment_uc.get(&key.merchant_id, &id).await?;
+    let payment = state.payment_uc.get(&auth.merchant_id, &id).await?;
     let status_code = if operation_id.is_some() {
         StatusCode::ACCEPTED
     } else {
@@ -173,6 +174,36 @@ async fn list_payments(
     Ok(Json(PaymentList { data, next_cursor }))
 }
 
+async fn export_payments(
+    State(state): State<Arc<AppState>>,
+    PaymentReader(auth): PaymentReader,
+    query: Result<Query<PaymentQuery>, QueryRejection>,
+) -> Result<axum::response::Response, ApiError> {
+    let Query(query) = query.map_err(|_| ApiError::InvalidPaymentQuery)?;
+    let order_ref = query.order_ref.map(|value| value.trim().to_owned());
+    if order_ref.as_ref().is_some_and(String::is_empty)
+        || query
+            .created_from
+            .zip(query.created_before)
+            .is_some_and(|(from, before)| from >= before)
+    {
+        return Err(ApiError::InvalidPaymentQuery);
+    }
+    let filters = PaymentFilters {
+        status: query.status,
+        order_ref,
+        created_from: query.created_from,
+        created_before: query.created_before,
+        cursor: None,
+        limit: 100,
+    };
+    let csv = state
+        .payment_uc
+        .export_csv(&auth.merchant_id, filters)
+        .await?;
+    Ok(csv_response(csv, "payments.csv"))
+}
+
 fn decode_cursor(value: &str) -> Result<PaymentCursor, ApiError> {
     if value.len() > 512 {
         return Err(ApiError::InvalidPaymentQuery);
@@ -197,7 +228,7 @@ fn decode_cursor(value: &str) -> Result<PaymentCursor, ApiError> {
 
 async fn create_payment(
     State(state): State<Arc<AppState>>,
-    PaymentCreator(auth): PaymentCreator,
+    PaymentWriter(auth): PaymentWriter,
     headers: HeaderMap,
     ReqJson(request): ReqJson<CreatePayment>,
 ) -> Result<impl IntoResponse, ApiError> {

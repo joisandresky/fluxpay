@@ -41,7 +41,8 @@ flowchart LR
 5. Refunds reserve capacity atomically (pending before settlement, available after settlement), post ledger confirm/release journals on verified outcome, and keep reservations while unknown.
 6. Worker reconciles provider reports, settles eligible captures (funds → allocation + fee), and supports owner-requested payouts with reservations and provider confirmation.
 7. Provider callbacks enter a verified durable inbox before 2xx; identical duplicates are ignored and conflicting event IDs are quarantined as reconciliation cases. Operator review records evidence/reason and append-only audit without mutating money state.
-8. Merchant events fan out from the transactional outbox to allowlisted endpoints with HMAC signatures, bounded retries, dead-letter state, attempt history and audited replay.
+8. Merchant events fan out from the transactional outbox to allowlisted endpoints with HMAC signatures, bounded retries, dead-letter state, attempt history and audited replay. Owners can queue a signed `webhook.test` event from an enabled endpoint and inspect delivery attempts.
+9. Merchant owners can persist per-merchant routing rules (enabled/priority overrides over env-configured providers) with optimistic versioning and append-only audit; provider origins/tokens stay server-side and in-flight operations keep their recorded route.
 
 ## Data and invariants
 

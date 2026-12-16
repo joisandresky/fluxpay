@@ -20,9 +20,7 @@ pub struct MerchantAuth {
     pub key_id: Option<String>,
 }
 
-pub struct PaymentWriter(pub ApiKey);
-
-pub struct PaymentCreator(pub MerchantAuth);
+pub struct PaymentWriter(pub MerchantAuth);
 
 pub struct PaymentReader(pub MerchantAuth);
 
@@ -41,6 +39,8 @@ pub struct WebhookManager(pub MerchantAuth);
 pub struct AnalyticsReader(pub MerchantAuth);
 
 pub struct RoutingReader(pub MerchantAuth);
+
+pub struct RoutingManager(pub MerchantAuth);
 
 #[derive(Clone, Copy)]
 enum AccessMode {
@@ -64,7 +64,7 @@ macro_rules! dual_extractor {
     };
 }
 
-dual_extractor!(PaymentCreator, "payments:write", AccessMode::OwnerWrite);
+dual_extractor!(PaymentWriter, "payments:write", AccessMode::OwnerWrite);
 dual_extractor!(PaymentReader, "payments:read", AccessMode::Read);
 dual_extractor!(RefundReader, "refunds:read", AccessMode::Read);
 dual_extractor!(RefundWriter, "refunds:write", AccessMode::OwnerWrite);
@@ -74,19 +74,7 @@ dual_extractor!(PayoutWriter, "payouts:write", AccessMode::OwnerWrite);
 dual_extractor!(WebhookManager, "webhooks:manage", AccessMode::OwnerAlways);
 dual_extractor!(AnalyticsReader, "payments:read", AccessMode::Read);
 dual_extractor!(RoutingReader, "payments:read", AccessMode::Read);
-
-impl FromRequestParts<Arc<AppState>> for PaymentWriter {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &Arc<AppState>,
-    ) -> Result<Self, ApiError> {
-        Ok(Self(
-            authorize_payment(&parts.headers, state, "payments:write").await?,
-        ))
-    }
-}
+dual_extractor!(RoutingManager, "payments:write", AccessMode::OwnerWrite);
 
 pub(crate) async fn authorize_payment(
     headers: &HeaderMap,
