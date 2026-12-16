@@ -5,26 +5,34 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import CreditCardIcon from '@lucide/svelte/icons/credit-card';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
+	import PlusIcon from '@lucide/svelte/icons/plus';
+	import InfoIcon from '@lucide/svelte/icons/info';
 	import PageHeader from '#lib/components/shared/PageHeader.svelte';
 	import Panel from '#lib/components/shared/Panel.svelte';
 	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
 	import ErrorAlert from '#lib/components/shared/ErrorAlert.svelte';
 	import CopyButton from '#lib/components/shared/CopyButton.svelte';
+	import { ApiError } from '#lib/api/errors.js';
 	import { apiFetch } from '#lib/api/client.js';
-	import { toastError } from '#lib/feedback.js';
-	import { formatDate, formatMoney } from '#lib/format.js';
-	import type { Payment } from '#lib/types.js';
+	import { toastError, toastSuccess } from '#lib/feedback.js';
+	import { formatDate, formatMoney, idempotencyKey, statusLabel } from '#lib/format.js';
+	import type { ApiEnvelope, Payment, PaymentCreated } from '#lib/types.js';
 
 	const merchantId = $derived(page.data.activeMerchant?.merchant_id ?? null);
+	const role = $derived(page.data.role);
 	const statuses = ['', 'REQUIRES_PAYMENT', 'PROCESSING', 'AUTHORIZED', 'SUCCEEDED', 'CANCELED', 'EXPIRED'];
 	let draft = $state({ status: '', order_ref: '', created_from: '', created_before: '' });
 	let applied = $state({ status: '', order_ref: '', created_from: '', created_before: '' });
@@ -36,6 +44,33 @@
 	let error = $state<unknown>(null);
 	let validationError = $state<string | null>(null);
 	let lastLoadedKey = $state('');
+
+	let createOpen = $state(false);
+	let orderRef = $state('');
+	let amountInput = $state('');
+	let captureMode = $state<'AUTOMATIC' | 'MANUAL'>('AUTOMATIC');
+	let description = $state('');
+	let orderRefError = $state<string | null>(null);
+	let amountError = $state<string | null>(null);
+	let createError = $state<unknown>(null);
+	let creating = $state(false);
+	let createAttemptKey = $state<string | null>(null);
+	let createAttemptPayload = $state<string | null>(null);
+	let createdPayment = $state<PaymentCreated | null>(null);
+
+	const createdCheckoutUrl = $derived.by(() => {
+		if (!createdPayment) return '';
+		try {
+			const parsed = new URL(createdPayment.checkout_url, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+			if (parsed.pathname.startsWith('/checkout/')) {
+				const path = `${parsed.pathname}${parsed.search}`;
+				return typeof window !== 'undefined' ? new URL(path, window.location.origin).toString() : path;
+			}
+		} catch {
+			// Fall back to the server-provided checkout URL.
+		}
+		return createdPayment.checkout_url;
+	});
 
 	const cursor = $derived(cursorStack[pageIndex] ?? null);
 	const activeFilterCount = $derived(
@@ -132,6 +167,84 @@
 		pageIndex -= 1;
 	}
 
+	function openCreate() {
+		orderRef = '';
+		amountInput = '';
+		captureMode = 'AUTOMATIC';
+		description = '';
+		orderRefError = null;
+		amountError = null;
+		createError = null;
+		createAttemptKey = null;
+		createAttemptPayload = null;
+		createdPayment = null;
+		createOpen = true;
+	}
+
+	async function submitCreate(event: SubmitEvent) {
+		event.preventDefault();
+		if (!merchantId || creating) return;
+		orderRefError = null;
+		amountError = null;
+		createError = null;
+		const trimmedOrder = orderRef.trim();
+		const amountNumber = Number(amountInput);
+		let invalid = false;
+		if (!trimmedOrder) {
+			orderRefError = 'Order reference is required.';
+			invalid = true;
+		}
+		if (!Number.isInteger(amountNumber) || amountNumber < 1 || amountNumber > 1_000_000_000) {
+			amountError = 'Enter a whole-rupiah amount between 1 and 1,000,000,000.';
+			invalid = true;
+		}
+		if (invalid) return;
+		const trimmedDescription = description.trim();
+		const payload = {
+			order_ref: trimmedOrder,
+			amount: amountNumber,
+			currency: 'IDR',
+			capture_mode: captureMode,
+			...(trimmedDescription ? { description: trimmedDescription } : {})
+		};
+		const payloadKey = JSON.stringify(payload);
+		if (payloadKey !== createAttemptPayload || !createAttemptKey) {
+			createAttemptPayload = payloadKey;
+			createAttemptKey = idempotencyKey('payment');
+		}
+		creating = true;
+		try {
+			const response = await apiFetch<ApiEnvelope<PaymentCreated>>('/payments', {
+				merchantId,
+				method: 'POST',
+				idempotencyKey: createAttemptKey,
+				body: payload
+			});
+			createdPayment = response.data;
+			createAttemptKey = null;
+			createAttemptPayload = null;
+			toastSuccess('Payment intent created', `${response.data.order_ref} · ${formatMoney(response.data.amount)}`);
+			cursorStack = [null];
+			pageIndex = 0;
+			await load(merchantId, applied, null);
+		} catch (err) {
+			const apiError = err instanceof ApiError ? err : null;
+			if (apiError?.code === 'ORDER_ALREADY_EXISTS') {
+				orderRefError = 'An intent with this order reference already exists for the active merchant.';
+			} else if (apiError?.code === 'IDEMPOTENCY_CONFLICT') {
+				createAttemptKey = null;
+				createAttemptPayload = null;
+				createError = err;
+			} else if (apiError?.code === 'OWNER_MEMBERSHIP_REQUIRED') {
+				createError = err;
+			} else {
+				createError = err;
+			}
+		} finally {
+			creating = false;
+		}
+	}
+
 	const filterKey = $derived(JSON.stringify(applied));
 	$effect(() => {
 		const id = merchantId;
@@ -145,13 +258,26 @@
 	});
 </script>
 
-<PageHeader title="Payments" description="Payment intents for the active merchant. Create intents with a scoped API key or the sample merchant.">
+<PageHeader title="Payments" description="Payment intents for the active merchant. Create intents from the dashboard or the merchant API.">
 	{#snippet actions()}
+		{#if role === 'owner'}
+			<Button class="nb-press border-2 border-border shadow-brutal-sm" onclick={openCreate}>
+				<PlusIcon data-icon="inline-start" />New payment
+			</Button>
+		{/if}
 		<Button variant="outline" class="border-2 border-border shadow-brutal-sm" onclick={() => merchantId && load(merchantId, applied, cursor)} disabled={loading}>
 			<RefreshCwIcon data-icon="inline-start" />Refresh
 		</Button>
 	{/snippet}
 </PageHeader>
+
+{#if role !== 'owner'}
+	<Alert.Root>
+		<InfoIcon />
+		<Alert.Title>Viewer access is read-only</Alert.Title>
+		<Alert.Description>You can inspect payments, attempts and refunds. Creating payment intents is limited to merchant owners.</Alert.Description>
+	</Alert.Root>
+{/if}
 
 <Panel title="Filters" description="Filter by status, exact order reference, or creation window (UTC).">
 	<form onsubmit={applyFilters} class="flex flex-col gap-4" novalidate>
@@ -217,7 +343,9 @@
 				<Empty.Description>
 					{activeFilterCount > 0
 						? 'No intent matches the current filters. Clear filters to see all payments.'
-						: 'Create an intent through the merchant API or sample shop, then refresh.'}
+						: role === 'owner'
+							? 'Create a payment intent with New payment, the merchant API, or the sample shop.'
+							: 'No payment intents exist yet for this merchant.'}
 				</Empty.Description>
 			</Empty.Header>
 			<Empty.Content>
@@ -275,3 +403,120 @@
 	</div>
 	{#if lastLoadedKey}<span class="sr-only">Loaded query {lastLoadedKey}</span>{/if}
 </Panel>
+
+<Dialog.Root bind:open={createOpen}>
+	<Dialog.Content class="border-2 border-border shadow-brutal-lg sm:max-w-lg">
+		{#if createdPayment}
+			<Dialog.Header>
+				<Dialog.Title class="font-display text-lg">Payment intent created</Dialog.Title>
+				<Dialog.Description>
+					{createdPayment.order_ref} · {formatMoney(createdPayment.amount)} · status {statusLabel(createdPayment.status)}.
+					Share or open the hosted checkout link to complete the sandbox payment.
+				</Dialog.Description>
+			</Dialog.Header>
+			<div class="flex flex-col gap-3">
+				<Alert.Root>
+					<InfoIcon />
+					<Alert.Title>Checkout link ready</Alert.Title>
+					<Alert.Description>
+						This is a sandbox intent. Opening the link shows the hosted checkout where the customer chooses a test method;
+						payment status updates only after provider confirmation.
+					</Alert.Description>
+				</Alert.Root>
+				<div class="flex flex-col gap-1">
+					<span class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Checkout URL</span>
+					<div class="flex items-center gap-2 rounded border-2 border-border bg-muted p-2">
+						<code class="min-w-0 flex-1 break-all font-mono text-xs">{createdCheckoutUrl}</code>
+						<CopyButton value={createdCheckoutUrl} label="Copy checkout URL" showLabel />
+					</div>
+				</div>
+				<div class="rounded border-2 border-border bg-card p-3 text-xs">
+					<div class="font-mono text-muted-foreground">{createdPayment.id}</div>
+					<div class="mt-1 flex flex-wrap items-center gap-2">
+						<StatusBadge status={createdPayment.status} />
+						<Badge variant="outline" class="border-border bg-card">{createdPayment.capture_mode}</Badge>
+					</div>
+				</div>
+			</div>
+			<Dialog.Footer>
+				<Button variant="outline" class="border-2 border-border" onclick={() => (createOpen = false)}>Done</Button>
+				<Button variant="outline" class="border-2 border-border" href={`/payments/${createdPayment.id}`} onclick={() => (createOpen = false)}>View payment</Button>
+				<Button class="border-2 border-border shadow-brutal-sm" href={createdCheckoutUrl} target="_blank" rel="noopener noreferrer">
+					Open checkout<ArrowUpRightIcon data-icon="inline-end" />
+				</Button>
+			</Dialog.Footer>
+		{:else}
+			<Dialog.Header>
+				<Dialog.Title class="font-display text-lg">Create payment intent</Dialog.Title>
+				<Dialog.Description>Create a sandbox payment intent and hosted checkout link for the active merchant.</Dialog.Description>
+			</Dialog.Header>
+			<form onsubmit={submitCreate} class="flex flex-col gap-4" novalidate>
+				{#if createError}<ErrorAlert error={createError} title="Could not create payment" />{/if}
+				<Field.FieldGroup>
+					<Field.Field data-invalid={orderRefError ? 'true' : undefined}>
+						<Field.FieldLabel for="create-order-ref">Order reference</Field.FieldLabel>
+						<Input
+							id="create-order-ref"
+							bind:value={orderRef}
+							placeholder="order-001"
+							autocomplete="off"
+							aria-invalid={orderRefError ? 'true' : undefined}
+							aria-describedby={orderRefError ? 'create-order-ref-error' : undefined}
+						/>
+						{#if orderRefError}
+							<Field.FieldDescription id="create-order-ref-error" class="text-destructive">{orderRefError}</Field.FieldDescription>
+						{:else}
+							<Field.FieldDescription>Unique per merchant. Duplicate references are rejected.</Field.FieldDescription>
+						{/if}
+					</Field.Field>
+					<Field.Field data-invalid={amountError ? 'true' : undefined}>
+						<Field.FieldLabel for="create-amount">Amount (IDR)</Field.FieldLabel>
+						<Input
+							id="create-amount"
+							type="number"
+							min="1"
+							max="1000000000"
+							step="1"
+							bind:value={amountInput}
+							placeholder="150000"
+							aria-invalid={amountError ? 'true' : undefined}
+							aria-describedby={amountError ? 'create-amount-error' : undefined}
+						/>
+						{#if amountError}
+							<Field.FieldDescription id="create-amount-error" class="text-destructive">{amountError}</Field.FieldDescription>
+						{:else}
+							<Field.FieldDescription>Whole rupiah, 1 to 1,000,000,000 IDR. Currency is IDR.</Field.FieldDescription>
+						{/if}
+					</Field.Field>
+					<Field.Field>
+						<Field.FieldLabel for="create-capture-mode">Capture mode</Field.FieldLabel>
+						<Select.Root type="single" value={captureMode} onValueChange={(value) => (captureMode = value as 'AUTOMATIC' | 'MANUAL')}>
+							<Select.Trigger id="create-capture-mode" class="h-9 w-full border-2 border-border bg-background shadow-brutal-sm">
+								<Select.Value placeholder="Select capture mode" />
+							</Select.Trigger>
+							<Select.Content>
+								<Select.Group>
+									<Select.Item value="AUTOMATIC" label="Automatic">Automatic — capture immediately after confirmation</Select.Item>
+									<Select.Item value="MANUAL" label="Manual">Manual — authorize first, then capture from the API</Select.Item>
+								</Select.Group>
+							</Select.Content>
+						</Select.Root>
+						<Field.FieldDescription>Manual CARD_TEST authorizes first; full capture or cancel is then requested via the payment API.</Field.FieldDescription>
+					</Field.Field>
+					<Field.Field>
+						<Field.FieldLabel for="create-description">Description <span class="text-muted-foreground">(optional)</span></Field.FieldLabel>
+						<Textarea id="create-description" bind:value={description} placeholder="Demo purchase" rows={2} />
+					</Field.Field>
+				</Field.FieldGroup>
+				<Dialog.Footer>
+					<Button type="button" variant="outline" class="border-2 border-border" onclick={() => (createOpen = false)} disabled={creating}>Cancel</Button>
+					<Button type="submit" disabled={creating} class="border-2 border-border shadow-brutal-sm">
+						{#if creating}<Spinner data-icon="inline-start" />Creating…{:else}<PlusIcon data-icon="inline-start" />{/if}
+						Create payment
+					</Button>
+				</Dialog.Footer>
+			</form>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+

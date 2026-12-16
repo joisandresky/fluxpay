@@ -22,6 +22,8 @@ pub struct MerchantAuth {
 
 pub struct PaymentWriter(pub ApiKey);
 
+pub struct PaymentCreator(pub MerchantAuth);
+
 pub struct PaymentReader(pub MerchantAuth);
 
 pub struct RefundWriter(pub MerchantAuth);
@@ -62,6 +64,7 @@ macro_rules! dual_extractor {
     };
 }
 
+dual_extractor!(PaymentCreator, "payments:write", AccessMode::OwnerWrite);
 dual_extractor!(PaymentReader, "payments:read", AccessMode::Read);
 dual_extractor!(RefundReader, "refunds:read", AccessMode::Read);
 dual_extractor!(RefundWriter, "refunds:write", AccessMode::OwnerWrite);

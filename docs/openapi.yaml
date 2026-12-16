@@ -240,9 +240,14 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
     post:
       tags: [Payments]
-      summary: Create payment intent and checkout link (Bearer API key only)
+      summary: Create payment intent and checkout link (Bearer payments:write API key or owner session cookie + persisted merchant_id + trusted Origin)
+      security:
+        - merchantApiKey: []
+        - sessionCookie: []
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { $ref: '#/components/parameters/MerchantIdQuery' }
+        - { $ref: '#/components/parameters/OriginHeaderOptional' }
       requestBody:
         required: true
         content:

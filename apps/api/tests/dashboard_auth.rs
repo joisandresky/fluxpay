@@ -590,11 +590,11 @@ async fn dashboard_dual_auth_analytics_detail_routing_and_csrf(pool: PgPool) {
     assert_eq!(created.status, StatusCode::CREATED);
     assert!(created.body["data"]["secret"].is_string());
 
-    // Dashboard payment creation remains API-key-only for M09.
+    // Dashboard payment creation now supports owner session + merchant_id + Origin (post-M11).
     let session_create = request(
         &app,
         Method::POST,
-        "/api/v1/payments",
+        &format!("/api/v1/payments?merchant_id={merchant_id}"),
         Some(&owner),
         None,
         Some(ORIGIN),
@@ -607,7 +607,8 @@ async fn dashboard_dual_auth_analytics_detail_routing_and_csrf(pool: PgPool) {
         })),
     )
     .await;
-    assert_eq!(session_create.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(session_create.status, StatusCode::CREATED);
+    assert_eq!(session_create.body["data"]["order_ref"], "session-created");
 
     // Bearer API key auth still works for reads and writes without merchant_id/Origin.
     let key = request(
@@ -683,5 +684,225 @@ async fn dashboard_dual_auth_analytics_detail_routing_and_csrf(pool: PgPool) {
     )
     .await;
     assert_eq!(bearer_analytics.status, StatusCode::OK);
-    assert_eq!(bearer_analytics.body["data"]["totals"]["intents"], 4);
+    assert_eq!(bearer_analytics.body["data"]["totals"]["intents"], 5);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn dashboard_owner_creates_payment_with_session_csrf_and_idempotency(pool: PgPool) {
+    let origins = vec![ORIGIN.parse().unwrap()];
+    let state = Arc::new(AppState::new_with_config(
+        &pool,
+        "local",
+        origins.clone(),
+        "http://localhost:5173",
+        ENC,
+        routing(),
+        0,
+        vec!["http://127.0.0.1:9090".into()],
+        None,
+    ));
+    let app = build_routes(origins).with_state(state.clone());
+
+    let (owner_id, owner) = create_account(&app, "owner-create@example.test").await;
+    let (viewer_id, viewer) = create_account(&app, "viewer-create@example.test").await;
+    let (_, outsider) = create_account(&app, "outsider-create@example.test").await;
+    let merchant_id = create_merchant(&app, &owner, "create-shop@example.test").await;
+    let added = request(
+        &app,
+        Method::POST,
+        &format!("/api/v1/merchants/{merchant_id}/members"),
+        Some(&owner),
+        None,
+        Some(ORIGIN),
+        None,
+        Some(json!({"email": "viewer-create@example.test"})),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED);
+
+    let payload = json!({
+        "order_ref": " dash-order-1 ",
+        "amount": 125000,
+        "currency": "IDR",
+        "capture_mode": "AUTOMATIC",
+        "description": "Created from dashboard"
+    });
+    let create_path = format!("/api/v1/payments?merchant_id={merchant_id}");
+
+    let missing_origin = request(
+        &app,
+        Method::POST,
+        &create_path,
+        Some(&owner),
+        None,
+        None,
+        Some("dash-create-1"),
+        Some(payload.clone()),
+    )
+    .await;
+    assert_eq!(missing_origin.status, StatusCode::FORBIDDEN);
+    assert_eq!(missing_origin.body["error"]["code"], "CSRF_ORIGIN_DENIED");
+
+    let missing_merchant = request(
+        &app,
+        Method::POST,
+        "/api/v1/payments",
+        Some(&owner),
+        None,
+        Some(ORIGIN),
+        Some("dash-create-1"),
+        Some(payload.clone()),
+    )
+    .await;
+    assert_eq!(missing_merchant.status, StatusCode::BAD_REQUEST);
+    assert_eq!(missing_merchant.body["error"]["code"], "VALIDATION_ERROR");
+
+    let viewer_attempt = request(
+        &app,
+        Method::POST,
+        &create_path,
+        Some(&viewer),
+        None,
+        Some(ORIGIN),
+        Some("dash-create-viewer"),
+        Some(payload.clone()),
+    )
+    .await;
+    assert_eq!(viewer_attempt.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        viewer_attempt.body["error"]["code"],
+        "OWNER_MEMBERSHIP_REQUIRED"
+    );
+
+    let outsider_attempt = request(
+        &app,
+        Method::POST,
+        &create_path,
+        Some(&outsider),
+        None,
+        Some(ORIGIN),
+        Some("dash-create-outsider"),
+        Some(payload.clone()),
+    )
+    .await;
+    assert_eq!(outsider_attempt.status, StatusCode::NOT_FOUND);
+
+    let created = request(
+        &app,
+        Method::POST,
+        &create_path,
+        Some(&owner),
+        None,
+        Some(ORIGIN),
+        Some("dash-create-1"),
+        Some(payload.clone()),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let payment_id = created.body["data"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(created.body["data"]["order_ref"], "dash-order-1");
+    assert_eq!(created.body["data"]["status"], "REQUIRES_PAYMENT");
+    assert!(
+        created.body["data"]["checkout_url"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/checkout/{}", payment_id).replace(&payment_id, ""))
+            || created.body["data"]["checkout_url"]
+                .as_str()
+                .unwrap()
+                .contains("/checkout/")
+    );
+    assert_eq!(
+        created.headers[header::CACHE_CONTROL].to_str().unwrap(),
+        "no-store"
+    );
+    let stored_merchant: String =
+        sqlx::query_scalar("SELECT merchant_id FROM payment_intents WHERE id = $1")
+            .bind(&payment_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored_merchant, merchant_id);
+
+    let replayed = request(
+        &app,
+        Method::POST,
+        &create_path,
+        Some(&owner),
+        None,
+        Some(ORIGIN),
+        Some("dash-create-1"),
+        Some(payload.clone()),
+    )
+    .await;
+    assert_eq!(replayed.status, StatusCode::CREATED);
+    assert_eq!(replayed.body["data"]["id"], payment_id.as_str());
+    assert_eq!(
+        replayed.body["data"]["checkout_url"],
+        created.body["data"]["checkout_url"]
+    );
+
+    let mut changed = payload.clone();
+    changed["amount"] = json!(126000);
+    let conflict = request(
+        &app,
+        Method::POST,
+        &create_path,
+        Some(&owner),
+        None,
+        Some(ORIGIN),
+        Some("dash-create-1"),
+        Some(changed),
+    )
+    .await;
+    assert_eq!(conflict.status, StatusCode::CONFLICT);
+    assert_eq!(conflict.body["error"]["code"], "IDEMPOTENCY_CONFLICT");
+
+    let duplicate_order = request(
+        &app,
+        Method::POST,
+        &create_path,
+        Some(&owner),
+        None,
+        Some(ORIGIN),
+        Some("dash-create-2"),
+        Some(payload),
+    )
+    .await;
+    assert_eq!(duplicate_order.status, StatusCode::CONFLICT);
+    assert_eq!(
+        duplicate_order.body["error"]["code"],
+        "ORDER_ALREADY_EXISTS"
+    );
+
+    // Bearer API key remains supported without a browser Origin.
+    let merchant_id = merchant_id.clone();
+    let (_, bearer) = state
+        .api_key_uc
+        .create(&merchant_id, &owner_id, vec!["payments:write".into()])
+        .await
+        .unwrap();
+    let bearer_created = request(
+        &app,
+        Method::POST,
+        "/api/v1/payments",
+        None,
+        Some(&bearer),
+        None,
+        Some("dash-create-bearer"),
+        Some(json!({
+            "order_ref": "bearer-order-1",
+            "amount": 50000,
+            "currency": "IDR",
+            "capture_mode": "MANUAL"
+        })),
+    )
+    .await;
+    assert_eq!(bearer_created.status, StatusCode::CREATED);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM payment_intents")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+    let _ = viewer_id;
 }

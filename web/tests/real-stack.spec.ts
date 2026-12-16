@@ -27,6 +27,17 @@ test('compose stack: seeded owner sees dashboard, payments, webhooks and API ref
 	await page.goto('/payments');
 	await expect(page.getByRole('link', { name: /demo-order/ }).first()).toBeVisible();
 
+	const orderRef = `real-dash-${Date.now()}`;
+	await page.getByRole('button', { name: 'New payment' }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Order reference').fill(orderRef);
+	await dialog.getByLabel('Amount (IDR)').fill('175000');
+	await dialog.getByRole('button', { name: 'Create payment' }).click();
+	await expect(dialog.getByText('Payment intent created')).toBeVisible();
+	await expect(dialog.getByRole('link', { name: 'Open checkout' })).toHaveAttribute('href', /\/checkout\//);
+	await dialog.getByRole('button', { name: 'Done' }).click();
+	await expect(page.getByRole('link', { name: orderRef, exact: true })).toBeVisible();
+
 	await page.goto('/settings/webhooks');
 	await expect(page.getByRole('heading', { name: /Webhook/i }).first()).toBeVisible();
 

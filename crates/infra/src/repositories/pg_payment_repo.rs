@@ -2,12 +2,11 @@ use chrono::{DateTime, Utc};
 use fluxpay_core::{
     application::{errors::CoreRepositoryError, ports::payment_repo::PaymentRepository},
     domain::{
-        api_key::ApiKey,
         ledger::{PaymentAttemptView, RefundTotals, SettlementSummary},
         payment::{
             INITIAL_PAYMENT_STATUS, INITIAL_PAYMENT_VERSION, NewPaymentIntent,
-            PaymentAttemptStatus, PaymentClosure, PaymentCreated, PaymentDetail, PaymentDetails,
-            PaymentFilters, PaymentStatus,
+            PaymentAttemptStatus, PaymentClosure, PaymentCreated, PaymentCreationActor,
+            PaymentDetail, PaymentDetails, PaymentFilters, PaymentStatus,
         },
     },
 };
@@ -433,7 +432,7 @@ impl PaymentRepository for PgPaymentRepository {
 
     async fn create_with_checkout(
         &self,
-        key: &ApiKey,
+        actor: &PaymentCreationActor,
         idempotency_key: &str,
         intent: &NewPaymentIntent,
         checkout_id: &str,
@@ -450,22 +449,38 @@ impl PaymentRepository for PgPaymentRepository {
             .await
             .map_err(|error| map_sqlx_error(error, None))?;
 
-        let authorized = sqlx::query_scalar!(
-            r#"
-            SELECT k.id
-            FROM api_keys AS k
-            JOIN merchants AS m ON m.id = k.merchant_id
-            WHERE m.id = $1 AND k.id = $2
-              AND m.deleted_at IS NULL AND k.revoked_at IS NULL
-              AND 'payments:write' = ANY(k.scopes)
-            FOR SHARE OF m, k
-            "#,
-            key.merchant_id,
-            key.id,
-        )
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|error| map_sqlx_error(error, None))?;
+        let authorized: Option<String> = if let Some(key_id) = actor.api_key_id.as_deref() {
+            sqlx::query_scalar(
+                "SELECT k.id
+                 FROM api_keys AS k
+                 JOIN merchants AS m ON m.id = k.merchant_id
+                 WHERE m.id = $1 AND k.id = $2
+                   AND m.deleted_at IS NULL AND k.revoked_at IS NULL
+                   AND 'payments:write' = ANY(k.scopes)
+                 FOR SHARE OF m, k",
+            )
+            .bind(&actor.merchant_id)
+            .bind(key_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|error| map_sqlx_error(error, None))?
+        } else if let Some(user_id) = actor.user_id.as_deref() {
+            sqlx::query_scalar(
+                "SELECT mm.user_id
+                 FROM merchant_memberships AS mm
+                 JOIN merchants AS m ON m.id = mm.merchant_id
+                 WHERE mm.merchant_id = $1 AND mm.user_id = $2
+                   AND mm.role = 'owner' AND m.deleted_at IS NULL
+                 FOR SHARE OF m, mm",
+            )
+            .bind(&actor.merchant_id)
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|error| map_sqlx_error(error, None))?
+        } else {
+            None
+        };
 
         if authorized.is_none() {
             return Ok(None);
@@ -478,7 +493,7 @@ impl PaymentRepository for PgPaymentRepository {
             ON CONFLICT (merchant_id, operation, key) DO NOTHING
             "#,
             intent.id,
-            key.merchant_id,
+            actor.merchant_id,
             CREATE_PAYMENT,
             idempotency_key,
             &fingerprint[..],
@@ -494,7 +509,7 @@ impl PaymentRepository for PgPaymentRepository {
                 FROM idempotency_records
                 WHERE merchant_id = $1 AND operation = $2 AND key = $3
                 "#,
-                key.merchant_id,
+                actor.merchant_id,
                 CREATE_PAYMENT,
                 idempotency_key,
             )
@@ -526,7 +541,7 @@ impl PaymentRepository for PgPaymentRepository {
             RETURNING expires_at
             "#,
             intent.id,
-            key.merchant_id,
+            actor.merchant_id,
             request.order_ref,
             request.amount,
             request.currency.as_str(),
@@ -550,7 +565,7 @@ impl PaymentRepository for PgPaymentRepository {
 
         append_outbox(
             &mut tx,
-            &key.merchant_id,
+            &actor.merchant_id,
             "payment_intent",
             &intent.id,
             1,

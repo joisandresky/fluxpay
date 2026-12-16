@@ -134,6 +134,13 @@ pub struct CreatePayment {
     pub description: Option<String>,
 }
 
+#[derive(Clone)]
+pub struct PaymentCreationActor {
+    pub merchant_id: String,
+    pub api_key_id: Option<String>,
+    pub user_id: Option<String>,
+}
+
 pub struct NewPaymentIntent {
     pub id: String,
     pub request: CreatePayment,

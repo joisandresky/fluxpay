@@ -181,6 +181,10 @@ test('settings, webhooks, routing and viewer read-only enforcement', async ({ pa
 	await expect(viewerPage.getByText('Viewer access is read-only')).toBeVisible();
 	await expect(viewerPage.getByRole('button', { name: 'Request payout' })).toHaveCount(0);
 
+	await viewerPage.goto('/payments');
+	await expect(viewerPage.getByText('Viewer access is read-only')).toBeVisible();
+	await expect(viewerPage.getByRole('button', { name: 'New payment' })).toHaveCount(0);
+
 	await viewerPage.goto('/settings/api-keys');
 	await expect(viewerPage.getByText('Owner membership required')).toBeVisible();
 	await expect(viewerPage.getByRole('button', { name: 'Create key' })).toHaveCount(0);
@@ -241,6 +245,40 @@ test('operator console: login validation, faults, jobs, reconciliation and audit
 
 	await page.getByRole('button', { name: 'Exit' }).click();
 	await expect(page).toHaveURL(/\/ops\/login$/);
+});
+
+test('owner creates a payment intent from the dashboard with inline validation and checkout link', async ({ page }) => {
+	const email = uniqueEmail('dash-create');
+	await registerAndLogin(page, email);
+	await onboard(page, 'Dashboard Create Shop');
+	await page.goto('/payments');
+	await expect(page.getByRole('heading', { name: 'Payments' })).toBeVisible();
+
+	await page.getByRole('button', { name: 'New payment' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByText('Create payment intent')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Create payment' }).click();
+	await expect(dialog.getByText('Order reference is required.')).toBeVisible();
+	await expect(dialog.getByText('Enter a whole-rupiah amount between 1 and 1,000,000,000.')).toBeVisible();
+
+	const orderRef = `dash-order-${Date.now()}`;
+	await dialog.getByLabel('Order reference').fill(orderRef);
+	await dialog.getByLabel('Amount (IDR)').fill('150000');
+	await dialog.getByLabel('Capture mode').click();
+	await page.getByRole('option', { name: /Manual/ }).click();
+	await dialog.getByLabel(/Description/).fill('Created from dashboard');
+	await dialog.getByRole('button', { name: 'Create payment' }).click();
+
+	await expect(dialog.getByText('Payment intent created')).toBeVisible();
+	await expect(dialog.getByText(orderRef)).toBeVisible();
+	await expect(dialog.getByText(/150\.000/)).toBeVisible();
+	await expect(dialog.getByRole('link', { name: 'Open checkout' })).toHaveAttribute('href', /\/checkout\//);
+	await expect(dialog.getByRole('button', { name: /Copy checkout URL/ })).toBeVisible();
+	await dialog.getByRole('link', { name: 'View payment' }).click();
+	await expect(page).toHaveURL(/\/payments\//);
+	await expect(page.getByRole('heading', { name: orderRef })).toBeVisible();
+	await expect(page.getByText('MANUAL').first()).toBeVisible();
+	await expect(page.getByText('Created from dashboard').first()).toBeVisible();
 });
 
 test('responsive and accessible shell basics at mobile width', async ({ page }) => {

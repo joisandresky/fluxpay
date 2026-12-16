@@ -320,28 +320,27 @@ const server = http.createServer(async (req, res) => {
 		}
 
 		if (method === 'POST' && path === '/api/v1/payments') {
-			const key = bearerKey(req);
-			if (!key) error(401, 'UNAUTHORIZED', 'A valid Bearer API key is required');
-			if (!key.scopes.includes('payments:write')) error(403, 'FORBIDDEN', 'Insufficient API key scope');
+			const auth = merchantAuth(req, url, true);
+			if (auth.via === 'key' && !auth.key.scopes.includes('payments:write')) error(403, 'FORBIDDEN', 'Insufficient API key scope');
 			const idem = req.headers['idempotency-key'];
 			if (!idem) error(400, 'INVALID_IDEMPOTENCY_KEY', 'Idempotency-Key is required');
 			const body = await readBody(req);
 			const orderRef = String(body?.order_ref || '').trim();
 			const amount = Number(body?.amount);
 			if (!orderRef || !Number.isInteger(amount) || amount < 1 || amount > 1_000_000_000 || body?.currency !== 'IDR' || !['AUTOMATIC', 'MANUAL'].includes(body?.capture_mode)) error(400, 'VALIDATION_ERROR', 'Invalid payment request');
-			const idemKey = `${key.merchant_id}:payments:create:${idem}`;
+			const idemKey = `${auth.merchant_id}:payments:create:${idem}`;
 			if (idempotency.has(idemKey)) {
 				const existing = idempotency.get(idemKey);
 				if (existing.fingerprint !== JSON.stringify(body)) error(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key was already used for a different request');
 				return ok(res, existing.response, existing.status);
 			}
-			const orderKey = `${key.merchant_id}:${orderRef}`;
+			const orderKey = `${auth.merchant_id}:${orderRef}`;
 			if (orderIndex.has(orderKey)) error(409, 'ORDER_ALREADY_EXISTS', 'A payment intent already exists for this order');
 			const id = nextId();
 			const createdAt = now();
 			const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
 			const payment = {
-				id, merchant_id: key.merchant_id, order_ref: orderRef, amount, currency: 'IDR', capture_mode: body.capture_mode, description: body.description ?? null,
+				id, merchant_id: auth.merchant_id, order_ref: orderRef, amount, currency: 'IDR', capture_mode: body.capture_mode, description: body.description ?? null,
 				status: 'REQUIRES_PAYMENT', version: 1, created_at: createdAt, expires_at: expiresAt,
 				attempts: [], refund_totals: { reserved: 0, succeeded: 0, failed: 0 }, refundable_amount: 0, settlement_summary: null
 			};

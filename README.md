@@ -1,6 +1,6 @@
 # FluxPay
 
-FluxPay is a self-hosted sandbox payment orchestration and simulated accounting platform built with Rust, PostgreSQL, SvelteKit and mock PSPs. It implements hosted checkout, durable provider processing and callbacks, refunds, double-entry ledger and balances, fee-aware settlements, payouts, signed merchant webhooks, reconciliation/operator tooling, observability, and a multi-instance-safe deployment. FluxPay is a sandbox for learning and testing flows; it is not a production payment processor and must not be used with real card/bank data.
+FluxPay is a self-hosted sandbox payment orchestration and simulated accounting platform built with Rust, PostgreSQL, SvelteKit and mock PSPs. It implements dashboard payment creation, hosted checkout, durable provider processing and callbacks, refunds, double-entry ledger and balances, fee-aware settlements, payouts, signed merchant webhooks, reconciliation/operator tooling, observability, and a multi-instance-safe deployment. FluxPay is a sandbox for learning and testing flows; it is not a production payment processor and must not be used with real card/bank data.
 
 ## Quick start
 

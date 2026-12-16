@@ -11,7 +11,8 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use fluxpay_core::{
     application::errors::CoreRepositoryError,
     domain::payment::{
-        CreatePayment, PaymentClosure, PaymentCursor, PaymentDetail, PaymentFilters,
+        CreatePayment, PaymentClosure, PaymentCreationActor, PaymentCursor, PaymentDetail,
+        PaymentFilters,
     },
 };
 use fluxpay_infra::repositories::pg_provider_jobs::EnqueuePaymentError;
@@ -21,7 +22,7 @@ use crate::{
     dto::payment::{PaymentList, PaymentQuery},
     errors::ApiError,
     extractors::{
-        payment_auth::{PaymentReader, PaymentWriter},
+        payment_auth::{PaymentCreator, PaymentReader, PaymentWriter},
         request::ReqJson,
     },
     state::AppState,
@@ -196,15 +197,20 @@ fn decode_cursor(value: &str) -> Result<PaymentCursor, ApiError> {
 
 async fn create_payment(
     State(state): State<Arc<AppState>>,
-    PaymentWriter(key): PaymentWriter,
+    PaymentCreator(auth): PaymentCreator,
     headers: HeaderMap,
     ReqJson(request): ReqJson<CreatePayment>,
 ) -> Result<impl IntoResponse, ApiError> {
     let idempotency_key = idempotency_key(&headers)?;
+    let actor = PaymentCreationActor {
+        merchant_id: auth.merchant_id,
+        api_key_id: auth.key_id,
+        user_id: auth.user_id,
+    };
 
     let payment = state
         .payment_uc
-        .create(&key, idempotency_key, request)
+        .create(&actor, idempotency_key, request)
         .await?;
 
     Ok((

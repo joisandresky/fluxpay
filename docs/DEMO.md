@@ -108,3 +108,10 @@ cd web && npx playwright test -c playwright.real.config.ts
 ```
 
 This runs the seeded owner/viewer/operator smoke against `http://localhost:5173` (no mock fixture).
+
+## Create a payment from the dashboard (post-M11 enhancement)
+
+1. Sign in as the seeded owner (`owner@fluxpay.test`) and open **Payments**.
+2. Click **New payment**, enter a unique order reference and amount (IDR), choose **Automatic** or **Manual** capture, and optionally add a description.
+3. The dialog validates fields inline, submits with a stable `Idempotency-Key`, and shows the server-returned 201 result with a copyable checkout URL and **Open checkout** link (no optimistic success).
+4. Reopen the list to see the new intent; **View payment** opens the timeline/detail. Viewers see a read-only notice and no create button; the API also rejects viewer writes with `403 OWNER_MEMBERSHIP_REQUIRED`.

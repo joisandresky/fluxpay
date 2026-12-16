@@ -9,12 +9,9 @@ use crate::{
         errors::{CoreRepositoryError, CoreUsecaseError},
         ports::{payment_repo::PaymentRepository, session_tokenizer::SessionTokenizer},
     },
-    domain::{
-        api_key::ApiKey,
-        payment::{
-            CreatePayment, NewPaymentIntent, PaymentCreated, PaymentCursor, PaymentDetail,
-            PaymentDetails, PaymentFilters,
-        },
+    domain::payment::{
+        CreatePayment, NewPaymentIntent, PaymentCreated, PaymentCreationActor, PaymentCursor,
+        PaymentDetail, PaymentDetails, PaymentFilters,
     },
 };
 
@@ -42,7 +39,7 @@ impl PaymentUsecase {
 
     pub async fn create(
         &self,
-        key: &ApiKey,
+        actor: &PaymentCreationActor,
         idempotency_key: &str,
         mut request: CreatePayment,
     ) -> Result<PaymentCreated, CoreUsecaseError> {
@@ -62,7 +59,7 @@ impl PaymentUsecase {
 
         self.repository
             .create_with_checkout(
-                key,
+                actor,
                 idempotency_key,
                 &intent,
                 &checkout_id,
