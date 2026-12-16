@@ -8,31 +8,14 @@ use axum::{
     routing::{delete, get},
 };
 use fluxpay_core::domain::api_key::ApiKey;
-use serde::{Deserialize, Serialize};
 
 use crate::{
+    dto::api_key::{CreateApiKey, CreatedApiKey, MerchantQuery},
     errors::ApiError,
     extractors::{auth::AuthenticatedSession, request::ReqJson, trusted_origin::TrustedOrigin},
     state::AppState,
     utils::response::SuccessResponse,
 };
-
-#[derive(Deserialize)]
-struct MerchantQuery {
-    merchant_id: String,
-}
-
-#[derive(Deserialize)]
-struct CreateApiKey {
-    scopes: Vec<String>,
-}
-
-#[derive(Serialize)]
-struct CreatedApiKey {
-    #[serde(flatten)]
-    key: ApiKey,
-    token: String,
-}
 
 pub fn build_api_key_routes() -> Router<Arc<AppState>> {
     Router::new()

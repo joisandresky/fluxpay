@@ -1,4 +1,7 @@
-use crate::{application::errors::CoreRepositoryError, domain::user::{User, UserResponse}};
+use crate::{
+    application::errors::CoreRepositoryError,
+    domain::user::{User, UserResponse},
+};
 
 #[async_trait::async_trait]
 pub trait UserRepository: Send + Sync {

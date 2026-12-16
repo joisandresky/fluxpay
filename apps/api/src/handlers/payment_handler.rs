@@ -2,96 +2,46 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, Path, Query, State, rejection::QueryRejection},
-    http::{HeaderMap, StatusCode, header, request::Parts},
+    extract::{Path, Query, State, rejection::QueryRejection},
+    http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
     routing::get,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Utc};
-use fluxpay_core::domain::{
-    api_key::ApiKey,
-    payment::{CreatePayment, PaymentCursor, PaymentDetails, PaymentFilters, PaymentStatus},
-};
-use serde::{Deserialize, Serialize};
+use fluxpay_core::domain::payment::{CreatePayment, PaymentCursor, PaymentDetails, PaymentFilters};
 
 use crate::{
-    errors::ApiError, extractors::request::ReqJson, state::AppState,
+    dto::payment::{PaymentList, PaymentQuery},
+    errors::ApiError,
+    extractors::{
+        payment_auth::{PaymentReader, PaymentWriter},
+        request::ReqJson,
+    },
+    state::AppState,
     utils::response::SuccessResponse,
 };
-
-struct PaymentWriter(ApiKey);
-
-struct PaymentReader(ApiKey);
-
-impl FromRequestParts<Arc<AppState>> for PaymentWriter {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &Arc<AppState>,
-    ) -> Result<Self, ApiError> {
-        Ok(Self(
-            authorize_payment(&parts.headers, state, "payments:write").await?,
-        ))
-    }
-}
-
-impl FromRequestParts<Arc<AppState>> for PaymentReader {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &Arc<AppState>,
-    ) -> Result<Self, ApiError> {
-        Ok(Self(
-            authorize_payment(&parts.headers, state, "payments:read").await?,
-        ))
-    }
-}
-
-async fn authorize_payment(
-    headers: &HeaderMap,
-    state: &AppState,
-    scope: &str,
-) -> Result<ApiKey, ApiError> {
-    let authorization = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .ok_or(ApiError::Unauthorized)?;
-
-    let mut fields = authorization.split_ascii_whitespace();
-    let (Some(scheme), Some(token), None) = (fields.next(), fields.next(), fields.next()) else {
-        return Err(ApiError::Unauthorized);
-    };
-
-    if !scheme.eq_ignore_ascii_case("Bearer") {
-        return Err(ApiError::Unauthorized);
-    }
-
-    Ok(state.api_key_uc.authorize(token, scope).await?)
-}
-
-#[derive(Deserialize)]
-struct PaymentQuery {
-    status: Option<PaymentStatus>,
-    order_ref: Option<String>,
-    created_from: Option<DateTime<Utc>>,
-    created_before: Option<DateTime<Utc>>,
-    cursor: Option<String>,
-    limit: Option<u16>,
-}
-
-#[derive(Serialize)]
-struct PaymentList {
-    data: Vec<PaymentDetails>,
-    next_cursor: Option<String>,
-}
 
 pub fn build_payment_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/", get(list_payments).post(create_payment))
         .route("/{id}", get(get_payment))
+        .route(
+            "/{id}/refunds",
+            axum::routing::post(crate::handlers::refund_handler::create_refund),
+        )
+}
+
+pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<&str, ApiError> {
+    let mut keys = headers.get_all("idempotency-key").iter();
+    let value = keys
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.trim().is_empty() && value.len() <= 255)
+        .ok_or(ApiError::InvalidIdempotencyKey)?;
+    if keys.next().is_some() {
+        return Err(ApiError::InvalidIdempotencyKey);
+    }
+    Ok(value)
 }
 
 async fn get_payment(
@@ -171,16 +121,7 @@ async fn create_payment(
     headers: HeaderMap,
     ReqJson(request): ReqJson<CreatePayment>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let mut keys = headers.get_all("idempotency-key").iter();
-    let idempotency_key = keys
-        .next()
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.trim().is_empty() && value.len() <= 255)
-        .ok_or(ApiError::InvalidIdempotencyKey)?;
-
-    if keys.next().is_some() {
-        return Err(ApiError::InvalidIdempotencyKey);
-    }
+    let idempotency_key = idempotency_key(&headers)?;
 
     let payment = state
         .payment_uc

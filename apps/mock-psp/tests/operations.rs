@@ -37,7 +37,7 @@ async fn request(
 
 #[sqlx::test]
 async fn charge_is_authenticated_atomic_and_idempotent(pool: PgPool) {
-    let app = fluxpay_mock_psp::router(pool.clone(), TOKEN).unwrap();
+    let app = fluxpay_mock_psp::router(pool.clone(), TOKEN, None).unwrap();
     let charge = json!({
         "operation_id": "order-123-charge",
         "type": "CHARGE",
@@ -129,7 +129,7 @@ async fn charge_is_authenticated_atomic_and_idempotent(pool: PgPool) {
     .unwrap();
     assert_eq!(counts, (1, 1));
 
-    let restarted = fluxpay_mock_psp::router(pool, TOKEN).unwrap();
+    let restarted = fluxpay_mock_psp::router(pool, TOKEN, None).unwrap();
     assert_eq!(
         request(&restarted, Method::GET, path, Some(TOKEN), Value::Null).await,
         (StatusCode::OK, created.1.clone())
@@ -142,7 +142,7 @@ async fn charge_is_authenticated_atomic_and_idempotent(pool: PgPool) {
 
 #[sqlx::test]
 async fn authorization_accepts_only_one_full_capture_or_void(pool: PgPool) {
-    let app = fluxpay_mock_psp::router(pool, TOKEN).unwrap();
+    let app = fluxpay_mock_psp::router(pool, TOKEN, None).unwrap();
     let post = |payload| request(&app, Method::POST, "/operations", Some(TOKEN), payload);
     let authorize = json!({
         "operation_id": "authorize-1",

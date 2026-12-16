@@ -14,6 +14,9 @@ async fn main() -> anyhow::Result<()> {
     let checkout_base_url = api_config.checkout_base_url()?;
     let idempotency_encryption_key = api_config.idempotency_encryption_key()?;
     let provider_routing = api_config.provider_routing()?;
+    let webhook_allowed_origins = api_config.webhook_allowed_origins()?;
+    let operator_token_hash = api_config.operator_token_hash()?;
+    let fee_bps = api_config.payment_fee_bps()?;
 
     fluxpay_telemetry::tracer::init(&api_config.app_env, &api_config.log_format)?;
 
@@ -28,14 +31,17 @@ async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind(&address).await?;
 
     let routes = build_routes(cors_origins.clone());
-    let mut state = AppState::new(
+    let state = AppState::new_with_config(
         &db_pool,
         &api_config.app_env,
         cors_origins,
         checkout_base_url,
         idempotency_encryption_key,
+        provider_routing,
+        fee_bps,
+        webhook_allowed_origins,
+        operator_token_hash,
     );
-    state.provider_routing = Arc::new(provider_routing);
     let app = routes.with_state(Arc::new(state));
 
     tracing::info!("API is running at port {}", api_config.app_port);

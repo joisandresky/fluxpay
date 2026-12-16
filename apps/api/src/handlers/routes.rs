@@ -20,9 +20,17 @@ use crate::{
     errors::ApiError,
     handlers::{
         api_key_handler::build_api_key_routes,
+        checkout_handler::build_checkout_routes,
+        ledger_handler::build_ledger_routes,
         merchant_handler::build_merchant_routes,
+        ops_handler::build_ops_routes,
         payment_handler::build_payment_routes,
+        payout_handler::build_payout_routes,
+        provider_webhook_handler::build_provider_webhook_routes,
+        refund_handler::build_refund_routes,
+        settlement_handler::build_settlement_routes,
         user_handler::{build_me_routes, build_user_routes},
+        webhook_handler::build_webhook_routes,
     },
     state::AppState,
 };
@@ -51,7 +59,15 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
         .expose_headers([HeaderName::from_static("x-request-id")]);
 
     Router::new()
+        .merge(build_checkout_routes())
+        .merge(build_ledger_routes())
+        .merge(build_provider_webhook_routes())
+        .merge(build_webhook_routes())
+        .nest("/api/v1/ops", build_ops_routes())
         .nest("/api/v1/payments", build_payment_routes())
+        .nest("/api/v1/refunds", build_refund_routes())
+        .nest("/api/v1/payouts", build_payout_routes())
+        .nest("/api/v1/settlements", build_settlement_routes())
         .nest("/api/v1/api-keys", build_api_key_routes())
         .nest("/api/v1/merchants", build_merchant_routes())
         .nest("/api/v1/auth", build_user_routes())
@@ -82,6 +98,7 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
                         .on_request(DefaultOnRequest::new().level(Level::INFO))
                         .on_response(DefaultOnResponse::new().level(Level::INFO)),
                 )
+                .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
                 .layer(cors)
                 .layer(HandleErrorLayer::new(|_: BoxError| async {
                     ApiError::RequestTimeout
@@ -138,6 +155,7 @@ mod test {
                 Vec::new(),
                 "http://localhost:3000",
                 [42; 32],
+                Default::default(),
             )))
             .oneshot(
                 Request::get("/api/v1/auth/logout")
@@ -172,6 +190,7 @@ mod test {
                 Vec::new(),
                 "http://localhost:3000",
                 [42; 32],
+                Default::default(),
             )))
             .oneshot(
                 Request::get("/api/v1/auth/missing")
@@ -212,6 +231,7 @@ mod test {
                 Vec::new(),
                 "http://localhost:3000",
                 [42; 32],
+                Default::default(),
             )))
             .oneshot(request)
             .await
@@ -244,6 +264,7 @@ mod test {
                 Vec::new(),
                 "http://localhost:3000",
                 [42; 32],
+                Default::default(),
             )))
             .oneshot(request)
             .await
@@ -273,6 +294,7 @@ mod test {
                 Vec::new(),
                 "http://localhost:3000",
                 [42; 32],
+                Default::default(),
             ),
         ));
 

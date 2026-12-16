@@ -76,6 +76,7 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
         Vec::new(),
         "https://checkout.example.test",
         [42; 32],
+        Default::default(),
     ));
     let app = build_routes(Vec::new()).with_state(state.clone());
     let (_, read_token) = state
@@ -220,6 +221,7 @@ async fn creates_checkout_atomically_for_the_key_merchant(pool: PgPool) {
         Vec::new(),
         "https://changed-checkout.example.test",
         [42; 32],
+        Default::default(),
     )));
     let mut equivalent = payload.clone();
     equivalent["order_ref"] = json!("order_001");
@@ -370,6 +372,7 @@ async fn reads_only_merchant_payments_and_pages_tied_timestamps(pool: PgPool) {
         Vec::new(),
         "https://checkout.example.test",
         [42; 32],
+        Default::default(),
     ));
     let app = build_routes(Vec::new()).with_state(state.clone());
     let (read_key, token) = state

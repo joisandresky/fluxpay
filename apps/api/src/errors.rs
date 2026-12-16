@@ -1,5 +1,8 @@
 use axum::{Json, extract::rejection::JsonRejection, http::StatusCode, response::IntoResponse};
-use fluxpay_core::application::errors::{CoreRepositoryError, CoreUsecaseError};
+use fluxpay_core::application::{
+    errors::{CoreRepositoryError, CoreUsecaseError},
+    ports::checkout_repo::CheckoutConfirmationError,
+};
 use std::error::Error;
 use thiserror::Error;
 use validator::ValidationErrors;
@@ -8,8 +11,53 @@ use crate::handlers::routes::REQUEST_ID;
 
 #[derive(Debug, Error)]
 pub enum ApiError {
+    #[error("insufficient balance")]
+    InsufficientBalance,
+
+    #[error("refund exceeds captured amount")]
+    RefundExceedsCapture,
+
+    #[error("payment is not captured")]
+    PaymentNotCaptured,
+
+    #[error("state conflict")]
+    StateConflict,
+
+    #[error("invalid webhook request")]
+    InvalidWebhookEndpoint,
+
+    #[error("webhook URL is not allowed")]
+    WebhookUrlNotAllowed,
+
+    #[error("invalid provider signature")]
+    ProviderSignatureInvalid,
+
+    #[error("unknown provider")]
+    UnknownProvider,
+
+    #[error("checkout link is unavailable or expired")]
+    CheckoutNotFound,
+
+    #[error("checkout cannot be confirmed")]
+    CheckoutNotPayable,
+
+    #[error("checkout is currently unavailable")]
+    CheckoutUnavailable,
+
+    #[error("invalid payment method for checkout")]
+    InvalidCheckoutMethod,
+
+    #[error("no eligible provider for checkout")]
+    CheckoutNoProvider,
+
+    #[error("checkout QR not found")]
+    CheckoutQrNotFound,
+
     #[error("invalid payment query")]
     InvalidPaymentQuery,
+
+    #[error("invalid query")]
+    InvalidQuery,
 
     #[error("idempotency key already used for a different request")]
     IdempotencyConflict,
@@ -84,6 +132,66 @@ pub enum ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> axum::response::Response {
         let (status, code, message) = match self {
+            Self::InsufficientBalance => conflict("INSUFFICIENT_BALANCE", "Insufficient balance"),
+            Self::RefundExceedsCapture => conflict(
+                "REFUND_EXCEEDS_CAPTURE",
+                "Refund exceeds the remaining captured amount",
+            ),
+            Self::PaymentNotCaptured => conflict(
+                "PAYMENT_NOT_CAPTURED",
+                "Only captured payments can be refunded",
+            ),
+            Self::StateConflict => {
+                conflict("STATE_CONFLICT", "The resource is in a conflicting state")
+            }
+            Self::InvalidWebhookEndpoint => error_parts(
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "Invalid webhook endpoint request",
+            ),
+            Self::WebhookUrlNotAllowed => error_parts(
+                StatusCode::BAD_REQUEST,
+                "WEBHOOK_URL_NOT_ALLOWED",
+                "Webhook URL must use an allowed origin",
+            ),
+            Self::ProviderSignatureInvalid => error_parts(
+                StatusCode::UNAUTHORIZED,
+                "INVALID_PROVIDER_SIGNATURE",
+                "Invalid provider callback signature",
+            ),
+            Self::UnknownProvider => not_found("Provider not found"),
+            Self::CheckoutNotFound => error_parts(
+                StatusCode::NOT_FOUND,
+                "CHECKOUT_NOT_FOUND",
+                self.to_string(),
+            ),
+            Self::CheckoutNotPayable => {
+                conflict("CHECKOUT_NOT_PAYABLE", "Checkout cannot be confirmed")
+            }
+            Self::CheckoutUnavailable => error_parts(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "CHECKOUT_UNAVAILABLE",
+                self.to_string(),
+            ),
+            Self::InvalidCheckoutMethod => error_parts(
+                StatusCode::BAD_REQUEST,
+                "INVALID_PAYMENT_METHOD",
+                self.to_string(),
+            ),
+            Self::CheckoutNoProvider => error_parts(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "NO_ELIGIBLE_PROVIDER",
+                self.to_string(),
+            ),
+            Self::CheckoutQrNotFound => {
+                error_parts(StatusCode::NOT_FOUND, "QR_NOT_FOUND", self.to_string())
+            }
+
+            Self::InvalidQuery => error_parts(
+                StatusCode::BAD_REQUEST,
+                "INVALID_QUERY",
+                "Check the query parameters",
+            ),
             Self::InvalidPaymentQuery => error_parts(
                 StatusCode::BAD_REQUEST,
                 "INVALID_PAYMENT_QUERY",
@@ -204,6 +312,23 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl From<CheckoutConfirmationError> for ApiError {
+    fn from(error: CheckoutConfirmationError) -> Self {
+        match error {
+            CheckoutConfirmationError::NotFound => Self::CheckoutNotFound,
+            CheckoutConfirmationError::InvalidMethod => Self::InvalidCheckoutMethod,
+            CheckoutConfirmationError::NoProvider => Self::CheckoutNoProvider,
+            CheckoutConfirmationError::Repository(CoreRepositoryError::Conflict) => {
+                Self::CheckoutNotPayable
+            }
+            CheckoutConfirmationError::Repository(CoreRepositoryError::Unavailable) => {
+                Self::CheckoutUnavailable
+            }
+            CheckoutConfirmationError::Repository(_) => Self::InternalError,
+        }
+    }
+}
+
 impl From<CoreUsecaseError> for ApiError {
     fn from(value: CoreUsecaseError) -> Self {
         match value {
@@ -216,6 +341,29 @@ impl From<CoreUsecaseError> for ApiError {
             CoreUsecaseError::RepositoryError(CoreRepositoryError::Conflict) => {
                 Self::DataAlreadyExists
             }
+            CoreUsecaseError::RepositoryError(CoreRepositoryError::StateConflict) => {
+                Self::StateConflict
+            }
+            CoreUsecaseError::RepositoryError(CoreRepositoryError::InsufficientBalance) => {
+                Self::InsufficientBalance
+            }
+            CoreUsecaseError::RepositoryError(CoreRepositoryError::RefundExceedsCapture) => {
+                Self::RefundExceedsCapture
+            }
+            CoreUsecaseError::RepositoryError(CoreRepositoryError::PaymentNotCaptured) => {
+                Self::PaymentNotCaptured
+            }
+            CoreUsecaseError::RepositoryError(CoreRepositoryError::WebhookUrlNotAllowed) => {
+                Self::WebhookUrlNotAllowed
+            }
+            CoreUsecaseError::RepositoryError(CoreRepositoryError::ProviderSignatureInvalid) => {
+                Self::ProviderSignatureInvalid
+            }
+            CoreUsecaseError::RepositoryError(CoreRepositoryError::UnknownProvider) => {
+                Self::UnknownProvider
+            }
+            CoreUsecaseError::RepositoryError(CoreRepositoryError::NotFound) => Self::NotFound,
+            CoreUsecaseError::InvalidWebhookEndpoint => Self::InvalidWebhookEndpoint,
             CoreUsecaseError::RepositoryError(CoreRepositoryError::Unexpected) => {
                 Self::InternalError
             }

@@ -12,6 +12,22 @@ pub enum CoreRepositoryError {
 
     #[error("db: conflict")]
     Conflict,
+    #[error("state conflict")]
+    StateConflict,
+    #[error("insufficient balance")]
+    InsufficientBalance,
+    #[error("refund exceeds captured amount")]
+    RefundExceedsCapture,
+    #[error("payment is not captured")]
+    PaymentNotCaptured,
+    #[error("webhook URL is not allowed")]
+    WebhookUrlNotAllowed,
+    #[error("provider callback signature is invalid")]
+    ProviderSignatureInvalid,
+    #[error("unknown provider")]
+    UnknownProvider,
+    #[error("not found")]
+    NotFound,
     #[error("db: unavaialble")]
     Unavailable,
     #[error("db: unexpected")]
@@ -22,6 +38,9 @@ pub enum CoreRepositoryError {
 pub enum CoreUsecaseError {
     #[error("payment order already exists")]
     PaymentOrderAlreadyExists,
+
+    #[error("invalid webhook endpoint")]
+    InvalidWebhookEndpoint,
 
     #[error("invalid API key scopes")]
     InvalidApiKeyScopes,

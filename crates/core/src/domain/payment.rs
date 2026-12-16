@@ -85,12 +85,22 @@ impl Currency {
     }
 }
 
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum PaymentMethod {
     CardTest,
     VaTest,
     QrTest,
+}
+
+impl PaymentMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CardTest => "CARD_TEST",
+            Self::VaTest => "VA_TEST",
+            Self::QrTest => "QR_TEST",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -128,6 +138,7 @@ pub struct NewPaymentIntent {
     pub id: String,
     pub request: CreatePayment,
     pub expires_at: DateTime<Utc>,
+    pub fee_bps: i32,
 }
 
 #[derive(Deserialize, Serialize)]

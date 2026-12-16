@@ -10,3 +10,5 @@ chrono.workspace = true
 thiserror.workspace = true
 ulid.workspace = true
 validator.workspace = true
+url = "2"
+serde_json.workspace = true

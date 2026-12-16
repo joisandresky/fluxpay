@@ -16,7 +16,9 @@ impl FromRequestParts<Arc<AppState>> for TrustedOrigin {
         parts: &mut Parts,
         state: &Arc<AppState>,
     ) -> Result<Self, Self::Rejection> {
-        let origin = parts.headers.get(ORIGIN)
+        let origin = parts
+            .headers
+            .get(ORIGIN)
             .ok_or(ApiError::CsrfOriginDenied)?;
 
         if !state.trusted_origins.contains(origin) {

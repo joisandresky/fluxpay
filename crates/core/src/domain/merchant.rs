@@ -11,7 +11,7 @@ impl MerchantRole {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Owner => "owner",
-            Self::Viewer => "viewer"
+            Self::Viewer => "viewer",
         }
     }
 }
@@ -108,5 +108,5 @@ pub struct MerchantMember {
 #[derive(Clone, Validate, Deserialize)]
 pub struct AddMember {
     #[validate(email(message = "Invalid email format"))]
-    pub email: String
+    pub email: String,
 }

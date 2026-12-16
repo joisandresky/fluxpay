@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FluxPay Checkout</title>
+<style>
+:root { color-scheme: light; font: 16px/1.55 system-ui, sans-serif; color: #172323; background: #e9efec }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center }
+main { width: min(100% - 2rem, 30rem); box-sizing: border-box; background: #fff; border: 1px solid #c7d8cf; border-radius: 1rem; padding: clamp(1rem, 5vw, 2rem) }
+header { display: flex; justify-content: space-between; gap: .8rem; flex-wrap: wrap; align-items: baseline; border-bottom: 1px solid #d9e3de; padding-bottom: .8rem }
+header span { color: #365650; font-size: .85rem }
+h1 { margin: .7em 0 .1em; font-size: clamp(1.8rem, 7vw, 2.7rem); letter-spacing: -.04em; overflow-wrap: anywhere }
+p { margin: .6rem 0 }
+#order, #reference { overflow-wrap: anywhere }
+#status { color: #214c41; font-weight: 650; margin: 1.25rem 0 }
+button { font: inherit; text-align: left; display: block; width: 100%; margin: .5rem 0; padding: .7rem 1rem; border-radius: .55rem; border: 1px solid #225e4c; color: #fff; background: #225e4c; cursor: pointer }
+button:hover { background: #134332 }
+button:disabled { opacity: .55; cursor: wait }
+img { width: min(13rem, 100%); height: auto; image-rendering: pixelated }
+[hidden] { display: none !important }
+</style>
+</head>
+<body>
+<main>
+  <header><strong>FluxPay Checkout</strong><span>Sandbox · No real funds</span></header>
+  <h1 id="amount">Payment</h1>
+  <p id="order"></p>
+  <p id="status" role="status">Loading payment…</p>
+  <div id="methods"></div>
+  <p id="reference" hidden></p>
+  <img id="qr" alt="Sandbox QR payment code" hidden>
+  <p id="notice" role="alert" hidden></p>
+</main>
+<script>
+const api = "/api/v1" + window.location.pathname;
+const view = Object.fromEntries(["amount", "order", "status", "methods", "reference", "qr", "notice"].map(id => [id, document.getElementById(id)]));
+const names = {CARD_TEST: "Test card", VA_TEST: "Test virtual account", QR_TEST: "Test QR"};
+const labels = {REQUIRES_PAYMENT: "Choose a payment method", PROCESSING: "Waiting for confirmation", AUTHORIZED: "Authorized · awaiting capture", SUCCEEDED: "Payment confirmed", CANCELED: "Payment canceled", EXPIRED: "Checkout expired"};
+let submitting = false;
+let polling;
+
+async function submit(method) {
+  submitting = true;
+  for (const button of view.methods.children) button.disabled = true;
+  view.notice.hidden = true;
+  clearTimeout(polling);
+  try {
+    const response = await fetch(api + "/confirm", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({method})
+    });
+    if (!response.ok && response.status !== 409) throw new Error();
+  } catch {
+    view.notice.textContent = "Could not confirm the request. Check the status before trying again.";
+    view.notice.hidden = false;
+  } finally {
+    submitting = false;
+    await refresh();
+  }
+}
+
+async function refresh() {
+  try {
+    const response = await fetch(api + "/status", {cache: "no-store"});
+    if (response.status === 404) {
+      view.status.textContent = "This checkout link is unavailable or expired.";
+      view.methods.replaceChildren();
+      view.reference.hidden = true;
+      view.qr.hidden = true;
+      return;
+    }
+    if (!response.ok) throw new Error();
+    const checkout = await response.json();
+    view.amount.textContent = new Intl.NumberFormat("id-ID", {style: "currency", currency: checkout.currency, maximumFractionDigits: 0}).format(checkout.amount);
+    view.order.textContent = checkout.order_ref;
+    const expired = new Date(checkout.expires_at) <= new Date() && checkout.status === "REQUIRES_PAYMENT";
+    view.status.textContent = expired ? labels.EXPIRED : labels[checkout.status];
+    if (!submitting) {
+      view.methods.replaceChildren(...checkout.methods.map(method => {
+        const button = document.createElement("button");
+        button.textContent = names[method];
+        button.addEventListener("click", () => submit(method));
+        return button;
+      }));
+    }
+    const showReference = checkout.status === "PROCESSING" && checkout.reference;
+    view.reference.hidden = !showReference;
+    view.reference.textContent = showReference ? "Sandbox reference: " + checkout.reference : "";
+    view.qr.hidden = !showReference || checkout.method !== "QR_TEST";
+    if (!view.qr.hidden && !view.qr.hasAttribute("src")) view.qr.src = api + "/qr";
+    if (checkout.status === "PROCESSING" || checkout.status === "AUTHORIZED") polling = setTimeout(refresh, 2000);
+    if (!checkout.methods.length && checkout.status === "REQUIRES_PAYMENT" && !expired) {
+      view.status.textContent = "No sandbox payment method is currently available.";
+    }
+  } catch {
+    view.status.textContent = "Could not load payment status. Retrying…";
+    polling = setTimeout(refresh, 4000);
+  }
+}
+refresh();
+</script>
+</body>
+</html>

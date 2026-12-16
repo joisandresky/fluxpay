@@ -1,0 +1,11 @@
+DROP TRIGGER IF EXISTS audit_events_immutable ON audit_events;
+DROP FUNCTION IF EXISTS forbid_audit_mutation();
+DROP TABLE IF EXISTS audit_events;
+DROP TABLE IF EXISTS reconciliation_cases;
+DROP TABLE IF EXISTS webhook_delivery_attempts;
+DROP TABLE IF EXISTS webhook_deliveries;
+DROP TABLE IF EXISTS webhook_endpoints;
+DROP TABLE IF EXISTS jobs;
+DROP TABLE IF EXISTS outbox_events;
+DROP TABLE IF EXISTS inbox_conflicts;
+DROP TABLE IF EXISTS inbox_events;

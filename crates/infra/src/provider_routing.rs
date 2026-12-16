@@ -21,8 +21,16 @@ pub struct ProviderConfig {
     priority: u32,
     capabilities: Vec<Capability>,
     token_env: String,
+    #[serde(default)]
+    webhook_secret_env: String,
+    #[serde(default)]
+    operator_token_env: String,
     #[serde(skip)]
     service_token: String,
+    #[serde(skip)]
+    webhook_secret: String,
+    #[serde(skip)]
+    operator_token: String,
 }
 
 #[derive(Deserialize)]
@@ -30,6 +38,14 @@ pub struct ProviderConfig {
 struct Capability {
     method: PaymentMethod,
     capture_mode: CaptureMode,
+}
+
+pub struct ProviderDescriptor {
+    pub id: String,
+    pub base_url: String,
+    pub enabled: bool,
+    pub priority: u32,
+    pub capabilities: Vec<serde_json::Value>,
 }
 
 pub struct ProviderSelection<'a> {
@@ -109,6 +125,16 @@ impl ProviderRouting {
             }
 
             provider.service_token = token.unwrap_or_default();
+            provider.webhook_secret = if provider.webhook_secret_env.is_empty() {
+                String::new()
+            } else {
+                resolve_token(&provider.webhook_secret_env).unwrap_or_default()
+            };
+            provider.operator_token = if provider.operator_token_env.is_empty() {
+                String::new()
+            } else {
+                resolve_token(&provider.operator_token_env).unwrap_or_default()
+            };
         }
 
         routing
@@ -122,6 +148,42 @@ impl ProviderRouting {
         self.providers.iter().find(|provider| {
             provider.id == id && provider.base_url == origin && !provider.service_token.is_empty()
         })
+    }
+
+    pub fn config_version(&self) -> u32 {
+        self.version
+    }
+
+    pub fn provider_descriptors(&self) -> Vec<ProviderDescriptor> {
+        self.providers
+            .iter()
+            .map(|provider| ProviderDescriptor {
+                id: provider.id.clone(),
+                base_url: provider.base_url.clone(),
+                enabled: provider.enabled,
+                priority: provider.priority,
+                capabilities: provider
+                    .capabilities
+                    .iter()
+                    .map(|capability| {
+                        serde_json::json!({
+                            "method": capability.method.as_str(),
+                            "capture_mode": capability.capture_mode.as_str(),
+                        })
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    pub fn find_provider(&self, id: &str) -> Option<&ProviderConfig> {
+        self.providers.iter().find(|provider| provider.id == id)
+    }
+
+    pub fn default_provider(&self) -> Option<&ProviderConfig> {
+        self.providers
+            .iter()
+            .find(|provider| provider.enabled && !provider.service_token.is_empty())
     }
 
     pub fn select(
@@ -147,6 +209,20 @@ impl ProviderRouting {
 impl ProviderConfig {
     pub fn service_token(&self) -> &str {
         &self.service_token
+    }
+
+    pub fn webhook_secret(&self) -> Option<&str> {
+        (!self.webhook_secret.is_empty()).then_some(self.webhook_secret.as_str())
+    }
+
+    pub fn operator_token(&self) -> Option<&str> {
+        (!self.operator_token.is_empty()).then_some(self.operator_token.as_str())
+    }
+}
+
+impl fluxpay_core::application::ports::checkout_repo::CheckoutRouting for ProviderRouting {
+    fn supports(&self, method: PaymentMethod, mode: CaptureMode) -> bool {
+        self.select(method, mode).is_some()
     }
 }
 

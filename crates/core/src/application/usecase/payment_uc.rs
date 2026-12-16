@@ -22,6 +22,7 @@ pub struct PaymentUsecase {
     repository: Arc<dyn PaymentRepository>,
     tokenizer: Arc<dyn SessionTokenizer>,
     checkout_base_url: String,
+    fee_bps: i32,
 }
 
 impl PaymentUsecase {
@@ -29,11 +30,13 @@ impl PaymentUsecase {
         repository: Arc<dyn PaymentRepository>,
         tokenizer: Arc<dyn SessionTokenizer>,
         checkout_base_url: &str,
+        fee_bps: i32,
     ) -> Self {
         Self {
             repository,
             tokenizer,
             checkout_base_url: checkout_base_url.trim_end_matches('/').to_owned(),
+            fee_bps,
         }
     }
 
@@ -54,6 +57,7 @@ impl PaymentUsecase {
             id: Ulid::generate().to_string(),
             request,
             expires_at: Utc::now() + Duration::minutes(30),
+            fee_bps: self.fee_bps,
         };
 
         self.repository

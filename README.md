@@ -83,6 +83,7 @@ and generate a separate token for PSP B. Run the same binary with those settings
 PSP_PORT="$PSP_B_PORT" \
 PSP_DATABASE_URL="$PSP_B_DATABASE_URL" \
 PSP_SERVICE_TOKEN="$PSP_B_SERVICE_TOKEN" \
+PSP_OPERATOR_TOKEN="$PSP_B_OPERATOR_TOKEN" \
 cargo run --locked -p fluxpay-mock-psp
 ```
 
@@ -132,3 +133,105 @@ Capture uses the full authorized amount. Void requests cancellation and
 releases a live authorization. Expiry can be requested after the intent's
 deadline. If the provider's result is still unknown, the worker continues
 inquiry before completing the closure.
+
+## Try hosted checkout
+
+Start the API, a mock PSP, and the provider worker. Set `CHECKOUT_BASE_URL`
+to the API's address, locally `http://127.0.0.1:8080`. Open the
+`checkout_url` returned when you create a payment. The page offers the
+sandbox methods enabled by routing for the intent's capture mode.
+
+Test cards are processed automatically by the worker. For a test VA or QR,
+copy the sandbox reference from the page and confirm it at the PSP that
+received the operation. Set and export a separate `PSP_OPERATOR_TOKEN` for
+that PSP before starting it.
+
+```sh
+curl --fail -X POST "http://127.0.0.1:8081/admin/operations/${REFERENCE}/confirm" \
+  -H "Authorization: Bearer ${PSP_OPERATOR_TOKEN}"
+```
+
+The page polls FluxPay for the outcome. The QR encodes a sandbox reference and
+can be read with a general QR scanner. It is not a payment code for a banking app.
+
+## Durable events, webhooks, ledger and refunds
+
+Set the additional values from `.env.example`: `WEBHOOK_ALLOWED_ORIGINS` (exact
+origins permitted as merchant webhook destinations), `OPERATOR_TOKEN` (separate
+operator console credential), `PAYMENT_FEE_BPS` (0-1000, snapshotted on new
+intents), and per-provider `webhook_secret_env` / `operator_token_env` entries in
+`PSP_ROUTING_JSON`. To receive signed provider callbacks, also set
+`PSP_CALLBACK_URL`, `PSP_CALLBACK_SECRET` and `PSP_PROVIDER_ID` on the mock PSP.
+
+The provider worker now runs durable event and financial maintenance as well:
+
+```sh
+cargo run --locked -p fluxpay-api --bin provider-worker -- run
+```
+
+Each loop iteration claims provider operations, applies provider inbox events,
+fans out the transactional outbox, delivers signed merchant webhooks with retry
+and dead-letter state, scans unresolved provider operations for status
+reconciliation, reconciles provider reports, and schedules eligible settlements.
+All financial postings update the immutable double-entry journal and balance
+projections atomically with the business state and outbox event.
+
+Useful operator commands:
+
+```sh
+# One deterministic maintenance cycle, including report reconciliation
+cargo run --locked -p fluxpay-api --bin provider-worker -- maintenance
+
+# Idempotent backfill of capture allocations/journals for pre-ledger captures
+cargo run --locked -p fluxpay-api --bin provider-worker -- backfill-captures
+```
+
+### Ledger, refunds, settlements, payouts and webhooks
+
+Merchant API keys need the matching scope (`payments:read/write`,
+`refunds:read/write`, `balances:read`, `payouts:read/write`,
+`webhooks:manage`). Financial POSTs require `Idempotency-Key`.
+
+```sh
+# Balances and ledger history/export
+curl http://127.0.0.1:8080/api/v1/balances -H "Authorization: Bearer ${FLUXPAY_API_KEY}"
+curl http://127.0.0.1:8080/api/v1/ledger -H "Authorization: Bearer ${FLUXPAY_API_KEY}"
+curl http://127.0.0.1:8080/api/v1/ledger/export -H "Authorization: Bearer ${FLUXPAY_API_KEY}"
+
+# Refund (202 Accepted; provider confirmation happens in the worker)
+curl -X POST "http://127.0.0.1:8080/api/v1/payments/${PAYMENT_ID}/refunds" \
+  -H "Authorization: Bearer ${FLUXPAY_API_KEY}" \
+  -H 'Idempotency-Key: refund-1' \
+  -H 'Content-Type: application/json' \
+  -d '{"amount":50000,"reason":"requested_by_customer"}'
+
+# Settlements, payouts, webhook configuration and delivery history
+curl http://127.0.0.1:8080/api/v1/settlements -H "Authorization: Bearer ${FLUXPAY_API_KEY}"
+curl -X POST http://127.0.0.1:8080/api/v1/payouts \
+  -H "Authorization: Bearer ${FLUXPAY_API_KEY}" \
+  -H 'Idempotency-Key: payout-1' \
+  -H 'Content-Type: application/json' \
+  -d '{"amount":98000}'
+curl -X POST http://127.0.0.1:8080/api/v1/webhook-endpoints \
+  -H "Authorization: Bearer ${FLUXPAY_API_KEY}" \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"http://127.0.0.1:9090/webhook","event_types":["payment.succeeded","refund.succeeded"]}'
+curl http://127.0.0.1:8080/api/v1/webhook-deliveries -H "Authorization: Bearer ${FLUXPAY_API_KEY}"
+```
+
+Provider callbacks are accepted at `POST /api/v1/provider-webhooks/{provider}`.
+The API verifies the raw-body HMAC-SHA256 signature and timestamp, persists the
+unique provider event before returning 2xx, ignores identical duplicates, and
+quarantines a conflicting payload for the same event ID. The worker applies the
+verified result through the same confirmation pipeline used by inquiry and
+reconciliation. Orchestrator-style webhooks are optional in the local sandbox;
+they are required when a provider is configured for callbacks only.
+
+Operator routes live under `/api/v1/ops` and require
+`Authorization: Bearer ${OPERATOR_TOKEN}`: providers, provider fault controls,
+job replay, reconciliation case recheck/resolve, and append-only audit history.
+Operator resolution records evidence and reasons only; it never overrides money
+state or edits the ledger.
+
+See `examples/merchant/README.md` for the sample signed webhook consumer with
+SQLite deduplication.

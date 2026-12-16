@@ -563,8 +563,10 @@ dependencies = [
  "fluxpay-infra",
  "fluxpay-mock-psp",
  "fluxpay-telemetry",
+ "qrcode",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "thiserror 1.0.69",
  "tokio",
@@ -582,8 +584,10 @@ dependencies = [
  "async-trait",
  "chrono",
  "serde",
+ "serde_json",
  "thiserror 1.0.69",
  "ulid",
+ "url",
  "validator",
 ]
 
@@ -615,7 +619,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
+ "chrono",
  "dotenvy",
+ "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",
@@ -1351,6 +1359,12 @@ checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quinn"

@@ -73,7 +73,7 @@ async fn inquires_after_lost_charge_response_and_fences_old_lease(pool: PgPool) 
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let app = fluxpay_mock_psp::router(psp_pool.clone(), TOKEN)
+    let app = fluxpay_mock_psp::router(psp_pool.clone(), TOKEN, None)
         .unwrap()
         .layer(middleware::from_fn(
             |request: Request, next: Next| async move {
@@ -252,7 +252,7 @@ async fn manual_capture_void_and_expiry(pool: PgPool) {
         &format!("http://{}", listener.local_addr().unwrap()),
         true,
     );
-    let app = fluxpay_mock_psp::router(psp_pool.clone(), TOKEN).unwrap();
+    let app = fluxpay_mock_psp::router(psp_pool.clone(), TOKEN, None).unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let jobs = PgProviderJobs::new(pool.clone());
     let worker = ProviderWorker::new().unwrap();

@@ -15,7 +15,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use ulid::Ulid;
 
 use super::map_sqlx_error;
-use crate::security::payment_replay::PaymentReplayCipher;
+use crate::{events::append_outbox, security::payment_replay::PaymentReplayCipher};
 
 const CREATE_PAYMENT: &str = "payments:create";
 
@@ -32,13 +32,14 @@ impl PgPaymentRepository {
         }
     }
 
-    pub(super) async fn lock_intent(
+    pub(crate) async fn lock_intent(
         tx: &mut Transaction<'_, Postgres>,
         merchant_id: &str,
         intent_id: &str,
     ) -> Result<Option<LockedIntent>, CoreRepositoryError> {
         sqlx::query_as(
-            "SELECT status, closure_requested, expires_at FROM payment_intents
+            "SELECT id, amount, currency, status, closure_requested, expires_at
+             FROM payment_intents
              WHERE merchant_id = $1 AND id = $2 FOR UPDATE",
         )
         .bind(merchant_id)
@@ -65,7 +66,7 @@ impl PgPaymentRepository {
         Ok(())
     }
 
-    pub(super) async fn insert_attempt(
+    pub(crate) async fn insert_attempt(
         tx: &mut Transaction<'_, Postgres>,
         intent_id: &str,
         intent: &LockedIntent,
@@ -92,7 +93,7 @@ impl PgPaymentRepository {
         Ok(attempt_id)
     }
 
-    pub(super) async fn apply_attempt_status(
+    pub(crate) async fn apply_attempt_status(
         tx: &mut Transaction<'_, Postgres>,
         intent_id: &str,
         attempt_id: &str,
@@ -134,7 +135,7 @@ impl PgPaymentRepository {
         Ok(Some(()))
     }
 
-    pub(super) async fn apply_closure_request(
+    pub(crate) async fn apply_closure_request(
         tx: &mut Transaction<'_, Postgres>,
         intent_id: &str,
         intent: &LockedIntent,
@@ -178,18 +179,21 @@ impl PgPaymentRepository {
 }
 
 #[derive(sqlx::FromRow)]
-pub(super) struct LockedIntent {
+pub(crate) struct LockedIntent {
+    pub(crate) id: String,
+    pub(crate) amount: i64,
+    pub(crate) currency: String,
     status: String,
     closure_requested: Option<String>,
     expires_at: DateTime<Utc>,
 }
 
 impl LockedIntent {
-    pub(super) fn status(&self) -> Result<PaymentStatus, CoreRepositoryError> {
+    pub(crate) fn status(&self) -> Result<PaymentStatus, CoreRepositoryError> {
         PaymentStatus::from_db(&self.status).ok_or(CoreRepositoryError::Unexpected)
     }
 
-    pub(super) fn requested_closure(&self) -> Result<Option<PaymentClosure>, CoreRepositoryError> {
+    pub(crate) fn requested_closure(&self) -> Result<Option<PaymentClosure>, CoreRepositoryError> {
         match self.closure_requested.as_deref() {
             Some("CANCELED") => Ok(Some(PaymentClosure::Cancel)),
             Some("EXPIRED") => Ok(Some(PaymentClosure::Expire)),
@@ -424,9 +428,9 @@ impl PaymentRepository for PgPaymentRepository {
             r#"
             INSERT INTO payment_intents (
                 id, merchant_id, order_ref, amount, currency, capture_mode,
-                description, status, version, expires_at
+                description, status, version, fee_bps, expires_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             RETURNING expires_at
             "#,
             intent.id,
@@ -438,6 +442,7 @@ impl PaymentRepository for PgPaymentRepository {
             request.description,
             INITIAL_PAYMENT_STATUS,
             INITIAL_PAYMENT_VERSION,
+            intent.fee_bps,
             intent.expires_at,
         )
         .fetch_one(&mut *tx)
@@ -450,6 +455,24 @@ impl PaymentRepository for PgPaymentRepository {
         .execute(&mut *tx)
         .await
         .map_err(|error| map_sqlx_error(error, None))?;
+
+        append_outbox(
+            &mut tx,
+            &key.merchant_id,
+            "payment_intent",
+            &intent.id,
+            1,
+            "payment.created",
+            serde_json::json!({
+                "payment_id": intent.id,
+                "order_ref": request.order_ref,
+                "amount": request.amount,
+                "currency": request.currency.as_str(),
+                "capture_mode": request.capture_mode.as_str(),
+                "status": INITIAL_PAYMENT_STATUS,
+            }),
+        )
+        .await?;
 
         let response = PaymentCreated {
             id: intent.id.clone(),
