@@ -1,0 +1,67 @@
+# HELP fluxpay_inbox_apply_lag_seconds Provider inbox received-to-apply lag in seconds
+# TYPE fluxpay_inbox_apply_lag_seconds histogram
+fluxpay_inbox_apply_lag_seconds_bucket{le="0.001"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="0.0025"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="0.005"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="0.01"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="0.025"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="0.05"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="0.1"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="0.25"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="0.5"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="1"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="2.5"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="5"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="10"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="30"} 0
+fluxpay_inbox_apply_lag_seconds_bucket{le="+Inf"} 0
+fluxpay_inbox_apply_lag_seconds_sum 0
+fluxpay_inbox_apply_lag_seconds_count 0
+# HELP fluxpay_jobs_claimed_total Jobs claimed by queue
+# TYPE fluxpay_jobs_claimed_total counter
+fluxpay_jobs_claimed_total{queue="durable"} 367
+# HELP fluxpay_jobs_finished_total Jobs finished by queue and outcome
+# TYPE fluxpay_jobs_finished_total counter
+fluxpay_jobs_finished_total{outcome="done",queue="durable"} 367
+# HELP fluxpay_queue_depth Current durable queue depth by queue and state
+# TYPE fluxpay_queue_depth gauge
+fluxpay_queue_depth{queue="durable",state="DEAD"} 0
+fluxpay_queue_depth{queue="durable",state="DONE"} 393
+fluxpay_queue_depth{queue="durable",state="LEASED"} 0
+fluxpay_queue_depth{queue="durable",state="READY"} 62919
+fluxpay_queue_depth{queue="durable",state="RETRY_WAIT"} 0
+fluxpay_queue_depth{queue="provider",state="DEAD"} 0
+fluxpay_queue_depth{queue="provider",state="DONE"} 9
+fluxpay_queue_depth{queue="provider",state="LEASED"} 0
+fluxpay_queue_depth{queue="provider",state="READY"} 0
+# HELP fluxpay_queue_oldest_age_seconds Age of the oldest ready job in seconds
+# TYPE fluxpay_queue_oldest_age_seconds gauge
+fluxpay_queue_oldest_age_seconds{queue="durable"} 33.795251
+fluxpay_queue_oldest_age_seconds{queue="provider"} 0
+# HELP fluxpay_reconciliation_unresolved_age_seconds Age of oldest unresolved provider operation in seconds
+# TYPE fluxpay_reconciliation_unresolved_age_seconds gauge
+fluxpay_reconciliation_unresolved_age_seconds{status="PENDING"} 0
+fluxpay_reconciliation_unresolved_age_seconds{status="UNKNOWN"} 0
+# HELP fluxpay_reconciliation_unresolved_operations Unresolved provider operations by status
+# TYPE fluxpay_reconciliation_unresolved_operations gauge
+fluxpay_reconciliation_unresolved_operations{status="PENDING"} 0
+fluxpay_reconciliation_unresolved_operations{status="UNKNOWN"} 0
+# HELP fluxpay_webhook_delivery_lag_seconds Merchant webhook delivery lag in seconds
+# TYPE fluxpay_webhook_delivery_lag_seconds histogram
+fluxpay_webhook_delivery_lag_seconds_bucket{le="0.001"} 0
+fluxpay_webhook_delivery_lag_seconds_bucket{le="0.0025"} 0
+fluxpay_webhook_delivery_lag_seconds_bucket{le="0.005"} 0
+fluxpay_webhook_delivery_lag_seconds_bucket{le="0.01"} 0
+fluxpay_webhook_delivery_lag_seconds_bucket{le="0.025"} 1
+fluxpay_webhook_delivery_lag_seconds_bucket{le="0.05"} 1
+fluxpay_webhook_delivery_lag_seconds_bucket{le="0.1"} 1
+fluxpay_webhook_delivery_lag_seconds_bucket{le="0.25"} 1
+fluxpay_webhook_delivery_lag_seconds_bucket{le="0.5"} 1
+fluxpay_webhook_delivery_lag_seconds_bucket{le="1"} 1
+fluxpay_webhook_delivery_lag_seconds_bucket{le="2.5"} 1
+fluxpay_webhook_delivery_lag_seconds_bucket{le="5"} 1
+fluxpay_webhook_delivery_lag_seconds_bucket{le="10"} 46
+fluxpay_webhook_delivery_lag_seconds_bucket{le="30"} 51
+fluxpay_webhook_delivery_lag_seconds_bucket{le="+Inf"} 51
+fluxpay_webhook_delivery_lag_seconds_sum 412.692
+fluxpay_webhook_delivery_lag_seconds_count 51
