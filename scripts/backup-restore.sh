@@ -7,12 +7,19 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+_override_database_url="${DATABASE_URL-}"
+_override_psp_database_url="${PSP_DATABASE_URL-}"
+_override_psp_b_database_url="${PSP_B_DATABASE_URL-}"
 if [ -f .env ]; then
   set -a
   # shellcheck disable=SC1091
   source .env
   set +a
 fi
+# Caller-provided URLs win over the local .env file.
+[ -n "$_override_database_url" ] && export DATABASE_URL="$_override_database_url"
+[ -n "$_override_psp_database_url" ] && export PSP_DATABASE_URL="$_override_psp_database_url"
+[ -n "$_override_psp_b_database_url" ] && export PSP_B_DATABASE_URL="$_override_psp_b_database_url"
 
 : "${DATABASE_URL:=postgres://postgres:@localhost:5432/fluxpay}"
 : "${PSP_DATABASE_URL:=postgres://postgres:@localhost:5432/fluxpay_psp}"

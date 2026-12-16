@@ -50,6 +50,16 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets
 
+      - name: SQLx offline metadata compile check
+        env:
+          SQLX_OFFLINE: "true"
+        run: cargo check --locked --workspace
+
+      - name: Validate OpenAPI contract
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 scripts/validate-openapi.py
+
       - name: Rust tests
         run: cargo test --locked --workspace
 

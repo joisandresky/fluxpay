@@ -98,8 +98,10 @@ async fn main() -> anyhow::Result<()> {
         .clamp(1, 500);
     tracing::info!(concurrency, durable_batch, "provider worker started");
     let mut last_maintenance = std::time::Instant::now();
+    let mut last_work = std::time::Instant::now() - Duration::from_secs(2);
     let mut tasks: JoinSet<()> = JoinSet::new();
     loop {
+        let mut worked = false;
         while let Some(result) = tasks.try_join_next() {
             if let Err(error) = result {
                 tracing::warn!(error = %error, "provider job task failed");
@@ -108,6 +110,7 @@ async fn main() -> anyhow::Result<()> {
         while tasks.len() < concurrency {
             match jobs.claim().await {
                 Ok(Some(job)) => {
+                    worked = true;
                     let jobs = jobs.clone();
                     let routing = routing.clone();
                     let worker = worker.clone();
@@ -126,6 +129,7 @@ async fn main() -> anyhow::Result<()> {
             if !infra.process_one_durable().await? {
                 break;
             }
+            worked = true;
         }
 
         if last_maintenance.elapsed() >= Duration::from_millis(500) {
@@ -141,7 +145,12 @@ async fn main() -> anyhow::Result<()> {
             }
             last_maintenance = std::time::Instant::now();
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Low-latency polling while work is active; fall back to a quiet idle interval.
+        let active = worked || !tasks.is_empty() || last_work.elapsed() < Duration::from_secs(1);
+        if worked || !tasks.is_empty() {
+            last_work = std::time::Instant::now();
+        }
+        tokio::time::sleep(Duration::from_millis(if active { 5 } else { 100 })).await;
     }
 }
 

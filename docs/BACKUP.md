@@ -16,7 +16,7 @@ scripts/backup-restore.sh restore backups/2026-12-16 --yes
 
 Targets come from `.env` (`DATABASE_URL`, `PSP_DATABASE_URL`, `PSP_B_DATABASE_URL`). The script filters `SET transaction_timeout` when restoring a newer-client `pg_restore` dump into PostgreSQL 15, which is required for the host PostgreSQL 15.1 setup.
 
-For the Compose stack, the same URLs can be overridden, for example:
+For the Compose stack, the same URLs can be overridden on the command line (caller-provided URLs take precedence over `.env`), for example:
 
 ```sh
 DATABASE_URL=postgres://fluxpay:local_password@127.0.0.1:5433/fluxpay \

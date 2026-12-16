@@ -1,0 +1,20 @@
+{
+  "prefix": "inbox-bench-1797416617185",
+  "provider_id": "psp-a",
+  "target_rate_per_s": 10,
+  "duration_s": 2,
+  "accepted": 20,
+  "failed": 0,
+  "actual_rate_per_s": 10.47,
+  "last_error": null,
+  "inbox": {
+    "total": 20,
+    "applied": 20,
+    "pending": 0,
+    "quarantined": 0,
+    "p50_ms": 42.86,
+    "p95_ms": 95.36,
+    "p99_ms": 118.76,
+    "max_ms": 124.61
+  }
+}

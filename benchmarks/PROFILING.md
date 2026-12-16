@@ -26,3 +26,8 @@ Environment: host PostgreSQL 15.1, 2026-12-16, schema with M10 benchmark load ro
 - Profiling was done on a local laptop against a host PostgreSQL instance, not a production-sized machine or tuned filesystem.
 - The create-payment benchmark does not profile checkout confirmation/PSP latency; those are separate paths covered by integration tests and scheduled workload profiles.
 - After the profiling fixes, only a short 10 VUs/10 s create run was re-executed (2,045 TPS, p99 10.35 ms, durable queue `READY=950`); a full second 25 VUs saturation run and multi-instance proxy benchmark remain for M11.
+
+
+## P1 follow-up — worker idle polling and inbox apply lag (2026-12-16)
+
+The inbox apply lag histogram (`fluxpay_inbox_apply_lag_seconds`) exposed an idle-poll latency floor: the worker main loop unconditionally slept 100 ms after each pass, so steady low-rate callbacks waited up to ~100 ms before `APPLY_INBOX_EVENT` was claimed. Baseline 10 events/s smoke measured p99 118.76 ms despite nearly empty queues. The loop now tracks whether provider/durable work ran or tasks are active and polls every 5 ms during a 1 s activity window, reverting to 100 ms after sitting idle. Keeping the worker active also reduced confirm→SUCCEEDED latency on the 25-VU workflow run to p99 1.49 s (900 completions in 20 s). No schema/transaction semantics changed; the migration `20261218090000` only added `provider_operations.created_at` used by the existing unresolved-age metric.

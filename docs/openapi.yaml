@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FluxPay Sandbox API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Sandbox payment orchestration API. All money is simulated. Amounts are whole IDR integers.
     Merchant API requests use a scoped Bearer API key or the dashboard session cookie plus the

@@ -31,12 +31,53 @@ test('compose stack: seeded owner sees dashboard, payments, webhooks and API ref
 	await page.getByRole('button', { name: 'New payment' }).click();
 	const dialog = page.getByRole('dialog');
 	await dialog.getByLabel('Order reference').fill(orderRef);
-	await dialog.getByLabel('Amount (IDR)').fill('175000');
+	await dialog.getByLabel('Amount (IDR)').fill('150000');
 	await dialog.getByRole('button', { name: 'Create payment' }).click();
 	await expect(dialog.getByText('Payment intent created')).toBeVisible();
-	await expect(dialog.getByRole('link', { name: 'Open checkout' })).toHaveAttribute('href', /\/checkout\//);
+	const openCheckout = dialog.getByRole('link', { name: 'Open checkout' });
+	await expect(openCheckout).toHaveAttribute('href', /\/checkout\//);
+	const checkoutHref = await openCheckout.getAttribute('href');
 	await dialog.getByRole('button', { name: 'Done' }).click();
 	await expect(page.getByRole('link', { name: orderRef, exact: true })).toBeVisible();
+
+	// Full browser financial journey against the real Compose stack.
+	await page.goto(checkoutHref!);
+	await page.getByRole('button', { name: 'Test card' }).click();
+	await expect(page.getByRole('status')).toHaveText('Payment confirmed', { timeout: 30_000 });
+
+	await page.goto('/payments');
+	await page.getByRole('link', { name: orderRef, exact: true }).click();
+	await expect(page.getByRole('heading', { name: orderRef })).toBeVisible();
+	const paymentUrl = page.url();
+
+	// Automatic settlement should settle the 150,000 capture (net 147,000 after 200 bps fee).
+	await expect
+		.poll(async () => {
+			await page.goto(paymentUrl);
+			await page.waitForLoadState('networkidle');
+			return page.locator('#main-content').innerText();
+		}, { timeout: 30_000, intervals: [500, 1000, 2000] })
+		.toContain('147.000');
+	await expect(page.locator('#main-content')).toContainText('Settled');
+
+	// Post-settlement refund: fee is retained, merchant available funds become 97,000.
+	await page.getByLabel('Amount (IDR)').fill('50000');
+	await page.getByLabel(/Reason/).fill('real stack e2e refund');
+	await page.getByRole('button', { name: 'Request refund' }).click();
+	await expect(page.getByText('Refund requested')).toBeVisible();
+	await expect
+		.poll(async () => {
+			await page.goto(paymentUrl);
+			await page.waitForLoadState('networkidle');
+			return page.locator('#main-content').innerText();
+		}, { timeout: 30_000, intervals: [500, 1000, 2000] })
+		.toContain('50.000');
+
+	await page.goto('/payouts');
+	await page.getByLabel('Amount (IDR)').fill('97000');
+	await page.getByRole('button', { name: 'Request payout' }).click();
+	await expect(page.getByText('Payout requested')).toBeVisible();
+	await expect(page.getByText('Succeeded').first()).toBeVisible({ timeout: 15_000 });
 
 	await page.goto('/settings/webhooks');
 	await expect(page.getByRole('heading', { name: /Webhook/i }).first()).toBeVisible();

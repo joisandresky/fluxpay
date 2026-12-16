@@ -114,3 +114,42 @@ All 9 invariant checks in `benchmarks/verify_invariants.sql` reported 0 violatio
 - Primary GET p99 ≤25 ms and inbox-commit→event-application p99 ≤50 ms: **not separately benchmarked**; workflow GET/poll aggregate p99 is 39.2 ms across create/confirm/poll HTTP requests and is not a substitute. Documented gap.
 - Completed payment workflow throughput: reported at 2.15 workflows/s for 5 closed-loop VUs (confirm-to-succeeded p99 6.6 s); saturation ceiling not measured. Documented gap.
 - Queue lag, CPU/RAM and storage: recorded in the M10 section and `benchmarks/PROFILING.md`; multi-worker queue sharing is covered by tests and Compose runs.
+
+
+## P1 gap-closure measurements (2026-12-16, post-v1.1.0)
+
+This section closes the previously unmeasured GET-only, inbox-apply and high-VU workflow profiles. Environment: same Docker Compose stack (2 API, 2 worker, Caddy proxy, 2 mock PSPs, PostgreSQL 17 containers) on the Apple M1 Pro / 16 GiB host; k6 v0.57.0 and Node benchmark run on the host.
+
+### Primary GET `/api/v1/payments/{id}` through Caddy (20 VUs · 15 s)
+
+| Requests | Achieved req/s | p50 | p90 | p95 | p99 | max | Errors | Target |
+|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 32,257 | 2,149.64 | 8.42 ms | 14.02 ms | 16.53 ms | **24.43 ms** | 85.20 ms | 0% | p99 ≤25 ms met (narrow margin) |
+
+Raw: `benchmarks/results/k6-compose-get-20vu-15s.json`. Script: `benchmarks/k6/get-payment.js`.
+
+### Provider inbox received→applied lag
+
+Worker loop previously slept a fixed 100 ms even while work was arriving, so a 10 events/s smoke run measured p50 42.86 ms, p95 95.36 ms, p99 118.76 ms (max 124.61 ms) with 20/20 applied (`benchmarks/results/inbox-lag-before-10rps.json`). The worker now uses 5 ms polling while work is active/recent (1 s grace) and falls back to 100 ms when idle. Post-fix steady run (`benchmarks/inbox-lag.mjs`, `RATE=50 DURATION=20`, 1,000 signed psp-a callbacks):
+
+| Accepted | Applied | Quarantined | Actual rate/s | p50 | p95 | p99 | max | Target |
+|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 1,000 | 1,000 | 0 | 49.86 | 5.26 ms | 11.11 ms | **16.58 ms** | 26.38 ms | p99 ≤50 ms met |
+
+Raw: `benchmarks/results/inbox-lag-50rps-20s.json`. Post-fix 10/s smoke measured p99 25.07 ms.
+
+### Completed payment workflow saturation (create → checkout confirm CARD_TEST → poll SUCCEEDED)
+
+| Profile | Completed workflows | Workflow/s | Confirm→SUCCEEDED p99 | Workflow p99 | Failed | HTTP checks |
+|---|---:|---:|---:|---:|---:|---:|
+| 25 VUs · 20 s | 900 | 43.47 | 1.49 s | 1.50 s | 0% | 2,700/2,700 (7,262 HTTP, 0 failed) |
+| 50 VUs · 20 s | 515 | 23.20 | 4.12 s | 4.13 s | 0% | 1,545/1,545 (10,910 HTTP, 0 failed) |
+
+Raw: `benchmarks/results/k6-compose-workflow-25vu-20s.json` and `k6-compose-workflow-50vu-20s.json`. Throughput dropped from 43.5/s at 25 VUs to 23.2/s at 50 VUs while HTTP p99 rose from 23.3 ms to 84.4 ms, showing contention/saturation under the closed-loop workload; 25 VUs was the better operating point on this host. All 9 invariant checks reported 0 violations after these runs.
+
+### Updated gap status
+
+- Primary GET p99 ≤25 ms: **measured and met** (24.43 ms through Caddy).
+- Inbox commit→event apply p99 ≤50 ms: **measured and met** (16.58 ms at 50 events/s steady).
+- Completed payment workflow: **measured** at 43.47/s (25 VUs) and saturation degradation at 50 VUs (23.20/s); no high-VU SLA was targeted in PRD, but the ceiling behavior is now documented.
+- Metrics refresh bug found during this work: `refresh_metrics` queried missing `provider_operations.created_at` (logged warning every 500 ms); fixed by migration `20261218090000_add_provider_operation_created_at` and regression test `worker_metrics.rs`.
