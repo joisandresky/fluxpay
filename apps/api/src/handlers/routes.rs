@@ -1,5 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
+use fluxpay_telemetry::metrics::{metrics, render as render_metrics};
+
 use axum::{
     BoxError, Json, Router,
     body::Body,
@@ -76,6 +78,7 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
         .nest("/api/v1/merchants", build_merchant_routes())
         .nest("/api/v1/auth", build_user_routes())
         .nest("/api/v1/me", build_me_routes())
+        .route("/metrics", get(metrics_endpoint))
         .route("/health", get(health))
         .route("/", get(index_route))
         .fallback(not_found)
@@ -83,6 +86,7 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
         .layer(
             ServiceBuilder::new()
                 .layer(middleware::from_fn(with_request_id))
+                .layer(middleware::from_fn(with_metrics))
                 .layer(
                     TraceLayer::new_for_http()
                         .make_span_with(|request: &Request<Body>| {
@@ -117,6 +121,37 @@ async fn with_request_id(request: Request, next: Next) -> Response {
     let mut response = REQUEST_ID.scope(request_id, next.run(request)).await;
     response.headers_mut().insert("x-request-id", header);
     response
+}
+
+async fn with_metrics(request: Request, next: Next) -> Response {
+    let method = request.method().as_str().to_owned();
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|path| path.as_str().to_owned())
+        .unwrap_or_else(|| "<unmatched>".to_owned());
+    let started = std::time::Instant::now();
+    let response = next.run(request).await;
+    let status = response.status().as_str().to_owned();
+    metrics()
+        .http_requests
+        .with_label_values(&[&method, &route, &status])
+        .inc();
+    metrics()
+        .http_request_duration
+        .with_label_values(&[&method, &route])
+        .observe(started.elapsed().as_secs_f64());
+    response
+}
+
+async fn metrics_endpoint() -> ([(header::HeaderName, &'static str); 1], String) {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        render_metrics(),
+    )
 }
 
 async fn not_found() -> ApiError {
@@ -325,5 +360,39 @@ mod test {
                 expected
             );
         }
+    }
+    #[tokio::test]
+    async fn metrics_endpoint_exposes_prometheus_text() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/fluxpay")
+            .unwrap();
+        let app = build_routes(Vec::new()).with_state(Arc::new(AppState::new(
+            &pool,
+            "local",
+            Vec::new(),
+            "http://localhost:3000",
+            [42; 32],
+            Default::default(),
+        )));
+        let response = app
+            .clone()
+            .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = app
+            .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let content_type = response.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(content_type.starts_with("text/plain"));
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(text.contains("fluxpay_http_requests_total"));
+        assert!(text.contains("fluxpay_http_request_duration_seconds"));
     }
 }

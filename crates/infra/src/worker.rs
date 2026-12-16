@@ -2,6 +2,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
 use fluxpay_core::application::errors::CoreRepositoryError;
+use fluxpay_telemetry::metrics::metrics;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -92,11 +93,24 @@ impl InfraWorker {
 
     pub async fn claim_durable(&self) -> Result<Option<ClaimedDurableJob>, CoreRepositoryError> {
         sqlx::query_as::<_, ClaimedDurableJob>(
-            "WITH picked AS (
+            "WITH expired AS (
+                SELECT id, attempts FROM jobs
+                WHERE state = 'LEASED' AND lease_until <= now()
+                ORDER BY lease_until, id
+                LIMIT 1 FOR UPDATE SKIP LOCKED
+             ),
+             ready AS (
                 SELECT id, attempts FROM jobs
                 WHERE state IN ('READY', 'RETRY_WAIT') AND available_at <= now()
                 ORDER BY available_at, id
                 LIMIT 1 FOR UPDATE SKIP LOCKED
+             ),
+             picked AS (
+                SELECT id, attempts, 0 AS priority FROM expired
+                UNION ALL
+                SELECT id, attempts, 1 AS priority FROM ready
+                ORDER BY priority
+                LIMIT 1
              )
              UPDATE jobs AS job
              SET state = 'LEASED', lease_token = $1,
@@ -110,6 +124,12 @@ impl InfraWorker {
         .fetch_optional(&self.pool)
         .await
         .map_err(db_error)
+        .map(|job| {
+            if job.is_some() {
+                metrics().jobs_claimed.with_label_values(&["durable"]).inc();
+            }
+            job
+        })
     }
 
     pub async fn finish_durable(
@@ -117,13 +137,13 @@ impl InfraWorker {
         job: &ClaimedDurableJob,
         outcome: DurableOutcome,
     ) -> Result<bool, CoreRepositoryError> {
-        match outcome {
+        let (updated, outcome_label) = match outcome {
             DurableOutcome::Done => {
                 let updated = sqlx::query(
                     "UPDATE jobs
                      SET state = 'DONE', lease_token = NULL, lease_until = NULL,
                          last_error = NULL, updated_at = now()
-                     WHERE id = $1 AND lease_token = $2 AND state = 'LEASED'",
+                     WHERE id = $1 AND lease_token = $2 AND state = 'LEASED' AND lease_until > clock_timestamp()",
                 )
                 .bind(&job.id)
                 .bind(&job.lease_token)
@@ -132,7 +152,7 @@ impl InfraWorker {
                 .map_err(db_error)?
                 .rows_affected()
                     > 0;
-                Ok(updated)
+                (updated, "done")
             }
             DurableOutcome::Retry(error) => {
                 let dead = job.attempts >= 5;
@@ -142,7 +162,7 @@ impl InfraWorker {
                          lease_token = NULL, lease_until = NULL,
                          available_at = clock_timestamp() + make_interval(secs => least(60, power(2, $4))),
                          last_error = $5, updated_at = now()
-                     WHERE id = $1 AND lease_token = $2 AND state = 'LEASED'",
+                     WHERE id = $1 AND lease_token = $2 AND state = 'LEASED' AND lease_until > clock_timestamp()",
                 )
                 .bind(&job.id)
                 .bind(&job.lease_token)
@@ -154,15 +174,23 @@ impl InfraWorker {
                 .map_err(db_error)?
                 .rows_affected()
                     > 0;
-                Ok(updated)
+                (updated, if dead { "dead" } else { "retry" })
             }
+        };
+        if updated {
+            metrics()
+                .jobs_finished
+                .with_label_values(&["durable", outcome_label])
+                .inc();
         }
+        Ok(updated)
     }
 
     pub async fn process_one_durable(&self) -> anyhow::Result<bool> {
         let Some(job) = self.claim_durable().await? else {
             return Ok(false);
         };
+        let started = std::time::Instant::now();
         let outcome = match job.kind.as_str() {
             "APPLY_INBOX_EVENT" => self.apply_inbox(&job).await,
             "OUTBOX_FANOUT" => self.fanout_outbox(&job).await,
@@ -170,14 +198,32 @@ impl InfraWorker {
             other => Ok(DurableOutcome::Retry(format!("unknown job kind {other}"))),
         }
         .unwrap_or_else(|error| DurableOutcome::Retry(error.to_string()));
-        self.finish_durable(&job, outcome).await?;
+        let finished = self.finish_durable(&job, outcome).await?;
+        tracing::info!(
+            job_id = %job.id,
+            kind = %job.kind,
+            logical_id = %job.logical_id,
+            attempts = job.attempts,
+            fenced = !finished,
+            duration_ms = started.elapsed().as_millis() as u64,
+            "durable job processed"
+        );
         Ok(true)
     }
 
     async fn apply_inbox(&self, job: &ClaimedDurableJob) -> anyhow::Result<DurableOutcome> {
         let mut tx = self.pool.begin().await?;
+        let received_at: Option<DateTime<Utc>> =
+            sqlx::query_scalar("SELECT received_at FROM inbox_events WHERE id = $1")
+                .bind(&job.logical_id)
+                .fetch_optional(&mut *tx)
+                .await?;
         process_inbox_event(&mut tx, &job.logical_id).await?;
         tx.commit().await?;
+        if let Some(received_at) = received_at {
+            let lag = (Utc::now() - received_at).num_milliseconds().max(0) as f64 / 1000.0;
+            metrics().inbox_apply_lag.observe(lag);
+        }
         Ok(DurableOutcome::Done)
     }
 
@@ -252,13 +298,14 @@ impl InfraWorker {
             payload: Value,
             attempts: i32,
             status: String,
+            created_at: DateTime<Utc>,
             url: String,
             secret_ciphertext: Option<Vec<u8>>,
             enabled: Option<bool>,
             deleted_at: Option<DateTime<Utc>>,
         }
         let context: Option<DeliveryContext> = sqlx::query_as(
-            "SELECT d.endpoint_id, d.event_id, d.payload, d.attempts, d.status,
+            "SELECT d.endpoint_id, d.event_id, d.payload, d.attempts, d.status, d.created_at,
                     e.url, e.secret_ciphertext, e.enabled, e.deleted_at
              FROM webhook_deliveries d
              LEFT JOIN webhook_endpoints e ON e.id = d.endpoint_id
@@ -327,6 +374,9 @@ impl InfraWorker {
                         "SUCCEEDED",
                     )
                     .await?;
+                    let lag =
+                        (Utc::now() - context.created_at).num_milliseconds().max(0) as f64 / 1000.0;
+                    metrics().webhook_delivery_lag.observe(lag);
                     return Ok(DurableOutcome::Done);
                 }
                 let retryable = response.status() == StatusCode::REQUEST_TIMEOUT
@@ -434,7 +484,12 @@ impl InfraWorker {
         sqlx::query(
             "INSERT INTO jobs (id, kind, logical_id, state, available_at)
              SELECT gen_random_uuid()::text, 'OUTBOX_FANOUT', id, 'READY', now()
-             FROM outbox_events WHERE published_at IS NULL
+             FROM (
+                SELECT id FROM outbox_events
+                WHERE published_at IS NULL
+                ORDER BY created_at, id
+                LIMIT 500
+             ) pending
              ON CONFLICT (kind, logical_id) DO NOTHING",
         )
         .execute(&self.pool)
@@ -974,6 +1029,100 @@ impl InfraWorker {
             backfilled += 1;
         }
         Ok(backfilled)
+    }
+
+    /// Refresh queue/reconciliation gauges from the authoritative database.
+    pub async fn refresh_metrics(&self) -> anyhow::Result<()> {
+        for state in ["READY", "LEASED", "DONE", "DEAD"] {
+            metrics()
+                .queue_depth
+                .with_label_values(&["provider", state])
+                .set(0);
+        }
+        for state in ["READY", "LEASED", "RETRY_WAIT", "DONE", "DEAD"] {
+            metrics()
+                .queue_depth
+                .with_label_values(&["durable", state])
+                .set(0);
+        }
+        for status in ["PENDING", "UNKNOWN"] {
+            metrics()
+                .reconciliation_unresolved
+                .with_label_values(&[status])
+                .set(0);
+            metrics()
+                .reconciliation_oldest_age
+                .with_label_values(&[status])
+                .set(0.0);
+        }
+
+        let provider_states: Vec<(String, i64)> =
+            sqlx::query_as("SELECT state, count(*)::bigint FROM provider_jobs GROUP BY state")
+                .fetch_all(&self.pool)
+                .await?;
+        for (state, count) in provider_states {
+            metrics()
+                .queue_depth
+                .with_label_values(&["provider", &state])
+                .set(count);
+        }
+        let durable_states: Vec<(String, i64)> =
+            sqlx::query_as("SELECT state, count(*)::bigint FROM jobs GROUP BY state")
+                .fetch_all(&self.pool)
+                .await?;
+        for (state, count) in durable_states {
+            metrics()
+                .queue_depth
+                .with_label_values(&["durable", &state])
+                .set(count);
+        }
+        let provider_age: (f64,) = sqlx::query_as(
+            "SELECT COALESCE(EXTRACT(EPOCH FROM (now() - min(available_at))), 0)::float8
+             FROM provider_jobs WHERE state IN ('READY', 'DEAD') AND available_at <= now()",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        metrics()
+            .queue_oldest_age
+            .with_label_values(&["provider"])
+            .set(provider_age.0.max(0.0));
+        let durable_age: (f64,) = sqlx::query_as(
+            "SELECT COALESCE(EXTRACT(EPOCH FROM (now() - min(available_at))), 0)::float8
+             FROM jobs WHERE state IN ('READY', 'RETRY_WAIT') AND available_at <= now()",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        metrics()
+            .queue_oldest_age
+            .with_label_values(&["durable"])
+            .set(durable_age.0.max(0.0));
+        let unresolved: Vec<(String, i64, f64)> = sqlx::query_as(
+            "SELECT status, count(*)::bigint,
+                    COALESCE(EXTRACT(EPOCH FROM (now() - min(created_at))), 0)::float8
+             FROM provider_operations WHERE status IN ('PENDING', 'UNKNOWN') GROUP BY status",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        for (status, count, age) in unresolved {
+            metrics()
+                .reconciliation_unresolved
+                .with_label_values(&[&status])
+                .set(count);
+            metrics()
+                .reconciliation_oldest_age
+                .with_label_values(&[&status])
+                .set(age.max(0.0));
+        }
+        let outbox: (i64, f64) = sqlx::query_as(
+            "SELECT count(*)::bigint,
+                    COALESCE(EXTRACT(EPOCH FROM (now() - min(created_at))), 0)::float8
+             FROM outbox_events WHERE published_at IS NULL",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        metrics().outbox_unpublished.set(outbox.0);
+        metrics().outbox_oldest_age.set(outbox.1.max(0.0));
+        Ok(())
     }
 
     pub async fn reconcile_provider_operation(&self, operation_id: &str) -> anyhow::Result<()> {

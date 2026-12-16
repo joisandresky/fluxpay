@@ -178,7 +178,9 @@ start_proc webhook-consumer env \
 wait_http webhook-consumer "http://127.0.0.1:$WEBHOOK_PORT/" 501
 
 # Durable worker (provider operations + outbox + webhook delivery + reconciliation + settlements)
-start_proc worker "$ROOT/target/debug/provider-worker" run
+start_proc worker env \
+  WORKER_METRICS_PORT="${WORKER_METRICS_PORT:-9091}" WORKER_CONCURRENCY="${WORKER_CONCURRENCY:-4}" WORKER_DURABLE_BATCH="${WORKER_DURABLE_BATCH:-50}" \
+  "$ROOT/target/debug/provider-worker" run
 
 # SvelteKit web dashboard
 start_proc web bash -c "cd '$ROOT/web' && exec env API_BASE_URL='http://127.0.0.1:$API_PORT' WEB_SESSION_SECRET='fluxpay-local-web-session-secret-0123456789' APP_ENV='$APP_ENV' node node_modules/vite/bin/vite.js dev --host 0.0.0.0 --port '$WEB_PORT' --strictPort"
@@ -193,6 +195,7 @@ echo " Operator UI   : http://localhost:$WEB_PORT/ops/login"
 echo " API           : http://127.0.0.1:$API_PORT"
 echo " Mock PSP A/B  : http://127.0.0.1:$PSP_A_PORT / http://127.0.0.1:$PSP_B_PORT"
 echo " Webhook sink  : http://127.0.0.1:$WEBHOOK_PORT/webhook"
+echo " Metrics       : http://127.0.0.1:$API_PORT/metrics · http://127.0.0.1:${WORKER_METRICS_PORT:-9091}/metrics"
 echo
 cat "$STATE_DIR/credentials.env"
 echo

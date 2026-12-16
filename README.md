@@ -269,3 +269,13 @@ npm run check
 npm run test:unit -- --run
 npm run test:e2e
 ```
+
+
+## Observability, performance and multi-instance (M10)
+
+- API metrics: `GET http://127.0.0.1:8080/metrics` (Prometheus text format). Worker metrics: `GET http://127.0.0.1:9091/metrics` (`WORKER_METRICS_PORT`, `0` disables; unique port per worker instance). `make dev-all` prints both URLs.
+- Metric labels are bounded (route templates, method/status, provider/kind/outcome, queue/state, posting kind) and never include merchant/payment IDs or secrets. See `docs/OBSERVABILITY.md` for metric families and correlation fields.
+- Prometheus/Grafana configs live in `deploy/prometheus/` and `deploy/grafana/`; `docker compose --profile observability up -d prometheus grafana` runs them (Prometheus `:9090`, Grafana `:3001` with local admin credentials documented in Compose).
+- Worker bounds: `WORKER_CONCURRENCY` (provider calls, default 4), `WORKER_DURABLE_BATCH` (durable jobs per loop, default 50), `WORKER_METRICS_PORT`. Durable queue claim has an indexed two-branch lease/ready query (`migrations/20261217090000_add_job_claim_index.up.sql`) and outbox fan-out is bounded per maintenance tick.
+- Load baseline, invariants, profiling and fault coverage: `benchmarks/RESULTS.md`, `benchmarks/PROFILING.md`, `benchmarks/FAULT_MATRIX.md`, k6 scripts under `benchmarks/k6/`, and `benchmarks/verify_invariants.sql`.
+- Multi-instance: `docs/MULTI_INSTANCE.md` and `apps/api/tests/multi_instance.rs` cover two API instances with shared PostgreSQL/idempotency and two worker instances sharing leases/fencing. `docker compose --profile multi up -d proxy` runs the loopback Caddy proxy (`:8088`) for two local API instances on `8180`/`8181`.

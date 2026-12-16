@@ -1,4 +1,5 @@
 use fluxpay_core::application::errors::CoreRepositoryError;
+use fluxpay_telemetry::metrics::metrics;
 use sqlx::{Postgres, Transaction};
 use ulid::Ulid;
 
@@ -106,6 +107,25 @@ pub async fn clearing_account(
 /// Post a balanced immutable journal and update balance projections atomically.
 /// Returns false when the same source posting already exists (idempotent).
 pub async fn post_journal(
+    tx: &mut Transaction<'_, Postgres>,
+    source_type: &str,
+    source_id: &str,
+    posting_kind: &str,
+    currency: &str,
+    lines: &[PostingLine],
+) -> Result<bool, CoreRepositoryError> {
+    let result =
+        post_journal_inner(tx, source_type, source_id, posting_kind, currency, lines).await;
+    if result.is_err() {
+        metrics()
+            .journal_failures
+            .with_label_values(&[posting_kind])
+            .inc();
+    }
+    result
+}
+
+async fn post_journal_inner(
     tx: &mut Transaction<'_, Postgres>,
     source_type: &str,
     source_id: &str,

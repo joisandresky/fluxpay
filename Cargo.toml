@@ -26,6 +26,7 @@ base64 = "0.23.1"
 sha2 = "0.11.3"
 ring = "0.17.14"
 validator = { version = "0.20", features = ["derive"] }
+prometheus = "0.13"
 
 fluxpay-core = { path = "crates/core" }
 fluxpay-telemetry = { path = "crates/telemetry" }

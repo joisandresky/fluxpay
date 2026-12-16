@@ -4,6 +4,7 @@ use fluxpay_core::{
         CaptureMode, PaymentAttemptStatus, PaymentClosure, PaymentMethod, PaymentStatus,
     },
 };
+use fluxpay_telemetry::metrics::metrics;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction, types::Json};
 use ulid::Ulid;
@@ -318,6 +319,12 @@ impl PgProviderJobs {
         .fetch_optional(&self.0)
         .await
         .map_err(Self::db_error)
+        .map(|job| {
+            if job.is_some() {
+                metrics().jobs_claimed.with_label_values(&["provider"]).inc();
+            }
+            job
+        })
     }
 
     pub async fn finish(
@@ -348,16 +355,16 @@ impl PgProviderJobs {
         }
 
         let backoff_seconds = f64::from(1 << job.attempts.min(30));
-        let (job_state, next_state) = if let Some(verified) = verified {
+        let (job_state, next_state, outcome_label) = if let Some(verified) = verified {
             match apply_verified_result(&mut tx, &verified).await? {
                 ApplyOutcome::Applied | ApplyOutcome::Duplicate | ApplyOutcome::Quarantined => {
-                    ("DONE", "DONE")
+                    ("DONE", "DONE", "done")
                 }
-                ApplyOutcome::Pending => ("READY", "READY"),
+                ApplyOutcome::Pending => ("READY", "READY", "retry"),
             }
         } else {
             self.mark_unresolved(&mut tx, job).await?;
-            ("READY", "RETRY_WAIT")
+            ("READY", "RETRY_WAIT", "retry")
         };
 
         sqlx::query(
@@ -376,6 +383,10 @@ impl PgProviderJobs {
         .map_err(Self::db_error)?;
 
         tx.commit().await.map_err(Self::db_error)?;
+        metrics()
+            .jobs_finished
+            .with_label_values(&["provider", outcome_label])
+            .inc();
         Ok(true)
     }
 

@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: fluxpay-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8080"]
+        labels:
+          service: fluxpay-api
+  - job_name: fluxpay-api-multi
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8180", "host.docker.internal:8181"]
+        labels:
+          service: fluxpay-api-multi
+  - job_name: fluxpay-worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:9091", "host.docker.internal:9092"]
+        labels:
+          service: fluxpay-worker
