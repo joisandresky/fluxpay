@@ -197,3 +197,17 @@
 		scroll-behavior: auto !important;
 	}
 }
+
+
+/* Toast description must stay clearly readable on the tinted popover surface. */
+[data-sonner-toast] [data-title] {
+	color: var(--foreground);
+	font-weight: 600;
+}
+
+[data-sonner-toast] [data-description] {
+	color: var(--foreground) !important;
+	opacity: 1 !important;
+	font-size: 0.8125rem;
+	line-height: 1.45;
+}

@@ -34,6 +34,7 @@ async function onboard(page: Page, name = 'E2E Shop') {
 	await page.getByRole('button', { name: 'Create merchant' }).click();
 	await expect(page).toHaveURL(/\/dashboard$/);
 	await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+	await expect(page.getByLabel('Active merchant')).toContainText(name);
 }
 
 async function createFullApiKey(page: Page): Promise<string> {
@@ -276,4 +277,35 @@ test('accessibility scan on primary public and merchant pages', async ({ page })
 	await page.goto('/ops/login');
 	results = await new AxeBuilder({ page }).analyze();
 	expect(summary(results).map((item) => `ops-login ${item}`)).toEqual([]);
+});
+
+
+test('toast description text is readable and merchant switcher shows the merchant name before opening', async ({ page }) => {
+	const email = uniqueEmail('toast');
+	await registerAndLogin(page, email);
+	await onboard(page, 'Readable Toast Shop');
+	await expect(page.getByLabel('Active merchant')).toContainText('Readable Toast Shop');
+	await expect(page.getByLabel('Active merchant')).not.toContainText('01MOCK');
+
+	await page.goto('/login');
+	await page.getByLabel('Email').fill('owner@fluxpay.test');
+	await page.getByLabel('Password').fill('definitely-wrong-password');
+	await page.getByRole('button', { name: 'Sign in' }).click();
+	const toast = page.locator('[data-sonner-toast]').first();
+	await expect(toast).toBeVisible();
+	const description = toast.locator('[data-description]');
+	await expect(description).toBeVisible();
+	await expect(description).toContainText('UNAUTHORIZED');
+	const colors = await page.evaluate(() => {
+		const toast = document.querySelector('[data-sonner-toast]');
+		const description = toast?.querySelector('[data-description]');
+		const title = toast?.querySelector('[data-title]');
+		return {
+			title: title ? getComputedStyle(title).color : null,
+			description: description ? getComputedStyle(description).color : null,
+			opacity: description ? getComputedStyle(description).opacity : null
+		};
+	});
+	expect(colors.opacity).toBe('1');
+	expect(colors.description).toBe(colors.title);
 });

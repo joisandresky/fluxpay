@@ -56,12 +56,13 @@
 		}
 	];
 
-	let selectedMerchant = $state('');
 	let loggingOut = $state(false);
-
-	$effect(() => {
-		selectedMerchant = data.activeMerchant?.merchant_id ?? '';
-	});
+	const membershipItems = $derived(
+		data.memberships.map((membership) => ({
+			value: membership.merchant_id,
+			label: `${membership.merchant_name} · ${membership.role}`
+		}))
+	);
 
 	function isActive(href: string): boolean {
 		const path = page.url.pathname;
@@ -70,8 +71,7 @@
 	}
 
 	async function changeMerchant(value: string) {
-		if (!value || value === selectedMerchant) return;
-		selectedMerchant = value;
+		if (!value || value === (data.activeMerchant?.merchant_id ?? '')) return;
 		document.cookie = `fp_merchant=${encodeURIComponent(value)}; path=/; max-age=${60 * 60 * 24 * 30}; samesite=lax`;
 		await invalidateAll();
 	}
@@ -141,7 +141,12 @@
 		<header class="flex flex-wrap items-center justify-between gap-3 border-b-2 border-border bg-card px-4 py-3">
 			<div class="flex min-w-0 items-center gap-2">
 				<Sidebar.Trigger />
-				<Select.Root type="single" value={selectedMerchant} onValueChange={changeMerchant}>
+				<Select.Root
+					type="single"
+					value={data.activeMerchant?.merchant_id ?? ''}
+					items={membershipItems}
+					onValueChange={changeMerchant}
+				>
 					<Select.Trigger class="h-8 max-w-[14rem] border-2 border-border bg-background shadow-brutal-sm" aria-label="Active merchant">
 						<Select.Value placeholder="Select merchant" />
 					</Select.Trigger>

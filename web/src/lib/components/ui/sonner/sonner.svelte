@@ -18,6 +18,7 @@
 		classes: {
 			toast: "cn-toast",
 		},
+		descriptionClass: "text-foreground",
 	}}
 	{...restProps}
 >
