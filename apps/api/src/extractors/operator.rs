@@ -7,9 +7,25 @@ use axum::{
 use sha2::{Digest, Sha256};
 use subtle_constant_time_eq::ct_eq;
 
-use crate::{errors::ApiError, state::AppState};
+use crate::{
+    errors::ApiError,
+    state::{AppState, OperatorRole},
+};
 
-pub struct OperatorAuth;
+pub struct OperatorAuth {
+    pub actor: String,
+    pub role: OperatorRole,
+}
+
+impl OperatorAuth {
+    pub fn require_admin(&self) -> Result<(), ApiError> {
+        if self.role == OperatorRole::Admin {
+            Ok(())
+        } else {
+            Err(ApiError::OperatorForbidden)
+        }
+    }
+}
 
 impl FromRequestParts<Arc<AppState>> for OperatorAuth {
     type Rejection = ApiError;
@@ -18,10 +34,6 @@ impl FromRequestParts<Arc<AppState>> for OperatorAuth {
         parts: &mut Parts,
         state: &Arc<AppState>,
     ) -> Result<Self, Self::Rejection> {
-        let expected = state
-            .operator_token_hash
-            .as_ref()
-            .ok_or(ApiError::Unauthorized)?;
         let token = parts
             .headers
             .get(header::AUTHORIZATION)
@@ -31,10 +43,28 @@ impl FromRequestParts<Arc<AppState>> for OperatorAuth {
             .map(|(_, token)| token)
             .ok_or(ApiError::Unauthorized)?;
         let actual: [u8; 32] = Sha256::digest(token.as_bytes()).into();
-        if !ct_eq(&actual, expected) {
-            return Err(ApiError::Unauthorized);
+        if state.operator_credentials.is_empty() {
+            let expected = state
+                .operator_token_hash
+                .as_ref()
+                .ok_or(ApiError::Unauthorized)?;
+            if !ct_eq(&actual, expected) {
+                return Err(ApiError::Unauthorized);
+            }
+            return Ok(Self {
+                actor: "operator".to_owned(),
+                role: OperatorRole::Admin,
+            });
         }
-        Ok(Self)
+        for credential in &state.operator_credentials {
+            if ct_eq(&actual, &credential.token_hash) {
+                return Ok(Self {
+                    actor: credential.actor.clone(),
+                    role: credential.role,
+                });
+            }
+        }
+        Err(ApiError::Unauthorized)
     }
 }
 

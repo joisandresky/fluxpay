@@ -1,4 +1,4 @@
-.PHONY: dev dev-all new-lib new-bin test test-web test-real fault-matrix backup restore
+.PHONY: dev dev-all new-lib new-bin test test-web test-real fault-matrix backup verify restore
 
 dev:
 	@cargo watch -q -c -x "run -p fluxpay-api"
@@ -42,6 +42,10 @@ test-real:
 
 backup:
 	@./scripts/backup-restore.sh backup backups/$(shell date +%Y%m%d-%H%M%S)
+
+verify:
+	@test -n "$(DIR)" || (echo "Usage: make verify DIR=backups/<timestamp>" >&2; exit 1)
+	@./scripts/backup-restore.sh verify "$(DIR)"
 
 restore:
 	@test -n "$(DIR)" || (echo "Usage: make restore DIR=backups/<timestamp>" >&2; exit 1)

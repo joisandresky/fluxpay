@@ -23,6 +23,7 @@ use crate::{
         OperationOwner, OperationReceipt, OperationRequest, PgProviderJobs,
     },
     security::secret_cipher::SecretCipher,
+    webhook_security::resolve_webhook_target,
 };
 
 #[derive(sqlx::FromRow, Debug, Clone)]
@@ -70,6 +71,7 @@ pub struct InfraWorker {
     routing: Arc<ProviderRouting>,
     cipher: Option<SecretCipher>,
     client: Client,
+    allow_private_webhook_addresses: bool,
 }
 
 impl InfraWorker {
@@ -78,16 +80,35 @@ impl InfraWorker {
         routing: Arc<ProviderRouting>,
         encryption_key: Option<[u8; 32]>,
     ) -> Self {
+        Self::new_with_keys(pool, routing, encryption_key, Vec::new())
+    }
+
+    pub fn new_with_keys(
+        pool: PgPool,
+        routing: Arc<ProviderRouting>,
+        encryption_key: Option<[u8; 32]>,
+        previous_encryption_keys: Vec<[u8; 32]>,
+    ) -> Self {
+        let allow_private_webhook_addresses = std::env::var("WEBHOOK_ALLOW_PRIVATE_ADDRESSES")
+            .map(|value| {
+                !matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "false" | "0" | "no"
+                )
+            })
+            .unwrap_or(true);
         Self {
             pool,
             routing,
-            cipher: encryption_key.map(SecretCipher::new),
+            cipher: encryption_key
+                .map(|key| SecretCipher::new_with_previous(key, &previous_encryption_keys)),
             client: Client::builder()
                 .timeout(Duration::from_secs(5))
                 .redirect(reqwest::redirect::Policy::none())
                 .no_proxy()
                 .build()
                 .expect("worker HTTP client config is valid"),
+            allow_private_webhook_addresses,
         }
     }
 
@@ -198,6 +219,11 @@ impl InfraWorker {
             other => Ok(DurableOutcome::Retry(format!("unknown job kind {other}"))),
         }
         .unwrap_or_else(|error| DurableOutcome::Retry(error.to_string()));
+        let outcome_label = match &outcome {
+            DurableOutcome::Done => "done",
+            DurableOutcome::Retry(_) => "retry",
+        };
+        let duration = started.elapsed();
         let finished = self.finish_durable(&job, outcome).await?;
         tracing::info!(
             job_id = %job.id,
@@ -205,8 +231,16 @@ impl InfraWorker {
             logical_id = %job.logical_id,
             attempts = job.attempts,
             fenced = !finished,
-            duration_ms = started.elapsed().as_millis() as u64,
+            duration_ms = duration.as_millis() as u64,
             "durable job processed"
+        );
+        fluxpay_telemetry::otel::record_job_span(
+            &fluxpay_telemetry::otel::new_trace_id(),
+            &fluxpay_telemetry::otel::new_span_id(),
+            &job.kind,
+            &job.logical_id,
+            if finished { outcome_label } else { "fenced" },
+            duration.as_secs_f64(),
         );
         Ok(true)
     }
@@ -347,9 +381,37 @@ impl InfraWorker {
         let body = serde_json::to_vec(&context.payload)?;
         let timestamp = Utc::now().timestamp();
         let signature = sign_callback(&secret, timestamp, &body);
+        let (pinned_domain, pinned_address) = match resolve_webhook_target(
+            &context.url,
+            self.allow_private_webhook_addresses,
+        )
+        .await
+        {
+            Ok(target) => target,
+            Err(error) => {
+                self.record_delivery_failure(
+                    &job.logical_id,
+                    context.attempts + 1,
+                    "PERMANENT_FAILURE",
+                    None,
+                    Some(&format!("webhook target blocked: {error}")),
+                    0,
+                    "DEAD",
+                )
+                .await?;
+                return Ok(DurableOutcome::Done);
+            }
+        };
+        let mut client_builder = Client::builder()
+            .timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy();
+        if let Some(domain) = pinned_domain {
+            client_builder = client_builder.resolve(&domain, pinned_address);
+        }
+        let delivery_client = client_builder.build()?;
         let started = std::time::Instant::now();
-        let response = self
-            .client
+        let response = delivery_client
             .post(&context.url)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .header("FluxPay-Event-Id", &context.event_id)

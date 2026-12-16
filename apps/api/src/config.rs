@@ -5,6 +5,8 @@ use envconfig::Envconfig;
 use fluxpay_infra::provider_routing::ProviderRouting;
 use sha2::{Digest, Sha256};
 
+use crate::state::{OperatorCredential, OperatorRole};
+
 #[derive(Clone, Envconfig)]
 pub struct ApiConfig {
     #[envconfig(from = "APP_ENV", default = "local")]
@@ -31,6 +33,9 @@ pub struct ApiConfig {
     #[envconfig(from = "IDEMPOTENCY_ENCRYPTION_KEY")]
     idempotency_encryption_key: String,
 
+    #[envconfig(from = "IDEMPOTENCY_ENCRYPTION_KEY_PREVIOUS", default = "")]
+    idempotency_encryption_key_previous: String,
+
     #[envconfig(from = "PSP_ROUTING_JSON", default = "")]
     psp_routing_json: String,
 
@@ -39,6 +44,9 @@ pub struct ApiConfig {
 
     #[envconfig(from = "OPERATOR_TOKEN", default = "")]
     operator_token: String,
+
+    #[envconfig(from = "OPERATOR_TOKENS", default = "")]
+    operator_tokens: String,
 
     #[envconfig(from = "PAYMENT_FEE_BPS", default = "0")]
     payment_fee_bps: i32,
@@ -51,6 +59,10 @@ impl ApiConfig {
 
     pub fn idempotency_encryption_key(&self) -> anyhow::Result<[u8; 32]> {
         decode_encryption_key(&self.idempotency_encryption_key)
+    }
+
+    pub fn previous_encryption_keys(&self) -> anyhow::Result<Vec<[u8; 32]>> {
+        decode_encryption_key_list(&self.idempotency_encryption_key_previous)
     }
 
     pub fn checkout_base_url(&self) -> anyhow::Result<&str> {
@@ -104,6 +116,58 @@ impl ApiConfig {
         Ok(Some(Sha256::digest(token.as_bytes()).into()))
     }
 
+    pub fn operator_credentials(&self) -> anyhow::Result<Vec<OperatorCredential>> {
+        let mut credentials = Vec::new();
+        if let Some(hash) = self.operator_token_hash()? {
+            credentials.push(OperatorCredential {
+                actor: "operator".to_owned(),
+                role: OperatorRole::Admin,
+                token_hash: hash,
+            });
+        }
+        for entry in self
+            .operator_tokens
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+        {
+            let mut parts = entry.splitn(3, ':');
+            let actor = parts.next().unwrap_or_default().trim();
+            let role = parts.next().unwrap_or_default().trim();
+            let token = parts.next().unwrap_or_default().trim();
+            ensure!(
+                !actor.is_empty()
+                    && actor.len() <= 64
+                    && actor
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+                "OPERATOR_TOKENS actor must be 1-64 alphanumeric/dash/underscore characters"
+            );
+            let role = match role.to_ascii_lowercase().as_str() {
+                "admin" => OperatorRole::Admin,
+                "viewer" => OperatorRole::Viewer,
+                _ => anyhow::bail!("OPERATOR_TOKENS role must be admin or viewer"),
+            };
+            ensure!(
+                token.len() >= 32 && token.bytes().all(|byte| byte.is_ascii_graphic()),
+                "OPERATOR_TOKENS token must have at least 32 printable ASCII characters"
+            );
+            let token_hash: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+            ensure!(
+                !credentials
+                    .iter()
+                    .any(|existing| existing.token_hash == token_hash),
+                "duplicate operator token hash"
+            );
+            credentials.push(OperatorCredential {
+                actor: actor.to_owned(),
+                role,
+                token_hash,
+            });
+        }
+        Ok(credentials)
+    }
+
     pub fn payment_fee_bps(&self) -> anyhow::Result<i32> {
         ensure!(
             (0..=1000).contains(&self.payment_fee_bps),
@@ -119,6 +183,21 @@ pub fn decode_encryption_key(value: &str) -> anyhow::Result<[u8; 32]> {
         .ok()
         .and_then(|bytes| bytes.try_into().ok())
         .context("IDEMPOTENCY_ENCRYPTION_KEY must encode exactly 32 bytes in Base64")
+}
+
+pub fn decode_encryption_key_list(value: &str) -> anyhow::Result<Vec<[u8; 32]>> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            STANDARD
+                .decode(entry)
+                .ok()
+                .and_then(|bytes| bytes.try_into().ok())
+                .context("IDEMPOTENCY_ENCRYPTION_KEY_PREVIOUS entries must encode exactly 32 bytes in Base64")
+        })
+        .collect()
 }
 
 fn validate_origin(origin: &str, name: &str) -> anyhow::Result<()> {

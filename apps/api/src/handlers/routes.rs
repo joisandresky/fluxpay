@@ -45,6 +45,9 @@ use crate::{
 
 tokio::task_local! {
     pub(crate) static REQUEST_ID: String;
+    pub(crate) static TRACE_ID: String;
+    pub(crate) static SPAN_ID: String;
+    pub(crate) static PARENT_SPAN_ID: Option<String>;
 }
 
 pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
@@ -64,7 +67,10 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
             HeaderName::from_static("idempotency-key"),
         ])
         .allow_credentials(true)
-        .expose_headers([HeaderName::from_static("x-request-id")]);
+        .expose_headers([
+            HeaderName::from_static("x-request-id"),
+            HeaderName::from_static("traceparent"),
+        ]);
 
     Router::new()
         .merge(build_checkout_routes())
@@ -100,12 +106,14 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
                                 .extensions()
                                 .get::<MatchedPath>()
                                 .map_or("<unmatched>", MatchedPath::as_str);
+                            let trace_id = TRACE_ID.try_with(Clone::clone).unwrap_or_default();
                             REQUEST_ID.with(|id| {
                                 tracing::info_span!(
                                     "http_request",
                                     method = %request.method(),
                                     route,
                                     request_id = %id,
+                                    trace_id = %trace_id,
                                 )
                             })
                         })
@@ -123,9 +131,36 @@ pub fn build_routes(cors_origins: Vec<HeaderValue>) -> Router<Arc<AppState>> {
 
 async fn with_request_id(request: Request, next: Next) -> Response {
     let request_id = Ulid::generate().to_string();
-    let header = HeaderValue::from_str(&request_id).expect("ULID is valid ASCII");
-    let mut response = REQUEST_ID.scope(request_id, next.run(request)).await;
-    response.headers_mut().insert("x-request-id", header);
+    let request_header = HeaderValue::from_str(&request_id).expect("ULID is valid ASCII");
+    let incoming = request
+        .headers()
+        .get("traceparent")
+        .and_then(|value| value.to_str().ok())
+        .and_then(fluxpay_telemetry::otel::parse_traceparent);
+    let (trace_id, parent_span_id) = match incoming {
+        Some((trace_id, parent_span_id)) => (trace_id, parent_span_id),
+        None => (fluxpay_telemetry::otel::new_trace_id(), None),
+    };
+    let span_id = fluxpay_telemetry::otel::new_span_id();
+    let response_traceparent = fluxpay_telemetry::otel::traceparent(&trace_id, &span_id);
+    let trace_header =
+        HeaderValue::from_str(&response_traceparent).expect("traceparent is valid ASCII");
+    let mut response = REQUEST_ID
+        .scope(
+            request_id,
+            TRACE_ID.scope(
+                trace_id,
+                SPAN_ID.scope(
+                    span_id,
+                    PARENT_SPAN_ID.scope(parent_span_id, next.run(request)),
+                ),
+            ),
+        )
+        .await;
+    response
+        .headers_mut()
+        .insert("x-request-id", request_header);
+    response.headers_mut().insert("traceparent", trace_header);
     response
 }
 
@@ -163,10 +198,27 @@ fn rate_limit_key(request: &Request) -> String {
 
 async fn with_rate_limit(request: Request, next: Next) -> Response {
     static WINDOWS: OnceLock<Mutex<HashMap<String, (Instant, u32)>>> = OnceLock::new();
-    let Some(limit) = rate_limit_value() else {
+    let local_limit = rate_limit_value();
+    let distributed_limit = crate::handlers::rate_limit::distributed_rate_limit_per_minute();
+    if local_limit.is_none() && distributed_limit.is_none() {
+        return next.run(request).await;
+    }
+    let key = rate_limit_key(&request);
+    if distributed_limit.is_some() {
+        if let Some(allowed) = crate::handlers::rate_limit::check_database_limit(&key).await {
+            if allowed {
+                return next.run(request).await;
+            }
+            return rate_limited_response();
+        }
+        // Database limiter unavailable: fall back to the process-local window if configured.
+        if local_limit.is_none() {
+            return next.run(request).await;
+        }
+    }
+    let Some(limit) = local_limit else {
         return next.run(request).await;
     };
-    let key = rate_limit_key(&request);
     let now = Instant::now();
     let allowed = {
         let mut windows = WINDOWS
@@ -191,6 +243,10 @@ async fn with_rate_limit(request: Request, next: Next) -> Response {
     if allowed {
         return next.run(request).await;
     }
+    rate_limited_response()
+}
+
+fn rate_limited_response() -> Response {
     let request_id = REQUEST_ID.try_with(Clone::clone).ok();
     let body = Json(serde_json::json!({
         "success": false,
@@ -216,8 +272,10 @@ async fn with_metrics(request: Request, next: Next) -> Response {
         .map(|path| path.as_str().to_owned())
         .unwrap_or_else(|| "<unmatched>".to_owned());
     let started = std::time::Instant::now();
+    let start_unix_nanos = fluxpay_telemetry::otel::now_unix_nanos();
     let response = next.run(request).await;
     let status = response.status().as_str().to_owned();
+    let duration_seconds = started.elapsed().as_secs_f64();
     metrics()
         .http_requests
         .with_label_values(&[&method, &route, &status])
@@ -225,7 +283,22 @@ async fn with_metrics(request: Request, next: Next) -> Response {
     metrics()
         .http_request_duration
         .with_label_values(&[&method, &route])
-        .observe(started.elapsed().as_secs_f64());
+        .observe(duration_seconds);
+    let trace_id = TRACE_ID.try_with(Clone::clone).unwrap_or_default();
+    let span_id = SPAN_ID.try_with(Clone::clone).unwrap_or_default();
+    let parent_span_id = PARENT_SPAN_ID.try_with(Clone::clone).unwrap_or_default();
+    if !trace_id.is_empty() && !span_id.is_empty() {
+        fluxpay_telemetry::otel::record_http_span(
+            &trace_id,
+            &span_id,
+            parent_span_id.as_deref(),
+            &method,
+            &route,
+            &status,
+            start_unix_nanos,
+            duration_seconds,
+        );
+    }
     response
 }
 

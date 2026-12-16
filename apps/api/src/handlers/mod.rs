@@ -7,6 +7,7 @@ pub mod ops_handler;
 pub mod payment_handler;
 pub mod payout_handler;
 pub mod provider_webhook_handler;
+pub mod rate_limit;
 pub mod refund_handler;
 pub mod routes;
 pub mod routing_handler;

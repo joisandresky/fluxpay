@@ -6,6 +6,17 @@ use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberI
 /// Header values are never included by the HTTP trace layer, and SQLx query
 /// bindings are not logged at the default filter level.
 pub fn init(environment: &str, format: &str) -> anyhow::Result<()> {
+    init_with_service(environment, format, "fluxpay-api")
+}
+
+pub fn init_with_service(
+    environment: &str,
+    format: &str,
+    service_name: &str,
+) -> anyhow::Result<()> {
+    let service_name =
+        std::env::var("OTEL_SERVICE_NAME").unwrap_or_else(|_| service_name.to_owned());
+    crate::otel::init(&service_name);
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(default_filter(environment)));
 

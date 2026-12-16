@@ -7,6 +7,8 @@ FluxPay stores authoritative financial state in PostgreSQL (`fluxpay`) and each 
 ```sh
 # Stop API/worker first for a consistent restore (backup can run live with WAL-consistent pg_dump)
 scripts/backup-restore.sh backup backups/2026-12-16
+# Verify manifest checksums and dump archives without restoring:
+scripts/backup-restore.sh verify backups/2026-12-16
 # Inspect manifest/checksums:
 cat backups/2026-12-16/manifest.txt
 
@@ -40,3 +42,15 @@ scripts/backup-restore.sh backup backups/compose-2026-12-16
 5. Verify `GET /health`, `GET /api/v1/balances`, and `benchmarks/verify_invariants.sql` before enabling traffic.
 
 Docker named volumes (`postgres_data`, `psp_postgres_data`, `psp_postgres_b_data`) persist data across `docker compose down`; `docker compose down -v` deletes them. Backups are local sandbox artifacts and are ignored by Git (`backups/`).
+
+
+## Automated Compose backup profile
+
+The `backup` Compose profile runs `postgres:17` with the scripts mounted read-only against the PostgreSQL services and writes timestamped dumps to host `./backups/`:
+
+```sh
+docker compose --profile backup run --rm backup
+scripts/backup-restore.sh verify backups/<timestamp>
+```
+
+`backup` now verifies every `pg_dump` archive with `pg_restore --list` and validates SHA-256 checksums before declaring success. `scripts/backup-restore.sh verify <dir>` performs the same integrity check on existing backups; destructive restore remains explicit (`restore <dir> --yes`). Schedule the profile run from host cron/CI for automation; restore drills are exercised by `make fault-matrix` (temporary databases + row-count comparison for all three databases).

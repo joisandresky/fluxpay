@@ -20,7 +20,7 @@ After the Compose stack starts, credentials/secrets are written to `.fluxpay-com
 - [OpenAPI 3.1 contract](docs/openapi.yaml)
 - [Demo guide and screenshots](docs/DEMO.md) and [changelog](CHANGELOG.md)
 - [Backup and restore](docs/BACKUP.md)
-- [Observability](docs/OBSERVABILITY.md) and [multi-instance deployment](docs/MULTI_INSTANCE.md)
+- [Observability / OpenTelemetry](docs/OBSERVABILITY.md) and [multi-instance deployment](docs/MULTI_INSTANCE.md)
 - [Security review](docs/SECURITY_REVIEW.md), [testing guide](docs/TESTING.md), [requirements audit](docs/REQUIREMENTS_AUDIT.md) and [versioning](docs/VERSIONING.md)
 - [Performance results](benchmarks/RESULTS.md), [profiling](benchmarks/PROFILING.md) and [fault matrix](benchmarks/FAULT_MATRIX.md)
 - Sample merchant integration under [`examples/merchant/`](examples/merchant/README.md)

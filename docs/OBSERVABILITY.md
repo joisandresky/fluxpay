@@ -43,3 +43,13 @@ docker compose --profile observability up -d prometheus
 ```
 
 Import `deploy/grafana/fluxpay-dashboard.json` into Grafana with a Prometheus datasource named/UID `prometheus` (or use the optional compose `grafana` service).
+
+
+## OpenTelemetry trace export (Priority 3)
+
+Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (full endpoint) or `OTEL_EXPORTER_OTLP_ENDPOINT` (base URL; `/v1/traces` is appended) to enable the optional OTLP/HTTP JSON exporter. With no endpoint configured, export is disabled and only Prometheus metrics/structured logs are emitted. `OTEL_SERVICE_NAME` overrides the service name (`fluxpay-api` for API, `fluxpay-worker` for the worker).
+
+- HTTP requests create/continue a W3C `traceparent` (`00-<trace_id>-<span_id>-01`) if supplied by a caller; the response returns `traceparent` and `X-Request-Id`. Structured HTTP logs include `trace_id`, and one server span (`METHOD route`) is exported with method/route/status attributes.
+- Durable jobs (`APPLY_INBOX_EVENT`, `OUTBOX_FANOUT`, `WEBHOOK_DELIVERY`) export a `durable <kind>` span with job kind/logical ID/outcome and duration.
+- Exporter network failures are best-effort and never block request/job processing (2 s timeout, fire-and-forget).
+- Compose forwards `OTEL_EXPORTER_OTLP_ENDPOINT` to API/worker and maps `host.docker.internal` so a host collector can receive spans.

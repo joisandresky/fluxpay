@@ -26,9 +26,17 @@ pub struct PgPaymentRepository {
 
 impl PgPaymentRepository {
     pub fn new(pool: PgPool, replay_key: [u8; 32]) -> Self {
+        Self::new_with_previous_keys(pool, replay_key, &[])
+    }
+
+    pub fn new_with_previous_keys(
+        pool: PgPool,
+        replay_key: [u8; 32],
+        previous_keys: &[[u8; 32]],
+    ) -> Self {
         Self {
             pool,
-            replay_cipher: PaymentReplayCipher::new(replay_key),
+            replay_cipher: PaymentReplayCipher::new_with_previous(replay_key, previous_keys),
         }
     }
 

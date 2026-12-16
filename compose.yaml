@@ -16,6 +16,11 @@ x-fluxpay-api-env: &fluxpay-api-env
   WEBHOOK_ALLOWED_ORIGINS: http://demo-merchant:9090,http://127.0.0.1:9090
   OPERATOR_TOKEN: ${OPERATOR_TOKEN:-fluxpay-local-operator-token-0123456789abcdef}
   PAYMENT_FEE_BPS: ${PAYMENT_FEE_BPS:-200}
+  API_RATE_LIMIT_DISTRIBUTED_PER_MINUTE: ${API_RATE_LIMIT_DISTRIBUTED_PER_MINUTE:-0}
+  IDEMPOTENCY_ENCRYPTION_KEY_PREVIOUS: ${IDEMPOTENCY_ENCRYPTION_KEY_PREVIOUS:-}
+  OPERATOR_TOKENS: ${OPERATOR_TOKENS:-}
+  WEBHOOK_ALLOW_PRIVATE_ADDRESSES: ${WEBHOOK_ALLOW_PRIVATE_ADDRESSES:-true}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
   PSP_SERVICE_TOKEN: psp-a-service-token-local-0123456789abcdef
   PSP_B_SERVICE_TOKEN: psp-b-service-token-local-0123456789abcdef
   PSP_A_OPERATOR_TOKEN: psp-a-operator-token-local-0123456789abcdef
@@ -133,6 +138,8 @@ services:
     environment: *fluxpay-api-env
     ports:
       - "127.0.0.1:8180:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -151,6 +158,8 @@ services:
     environment: *fluxpay-api-env
     ports:
       - "127.0.0.1:8181:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -174,6 +183,8 @@ services:
       WORKER_DURABLE_BATCH: "50"
     ports:
       - "127.0.0.1:9091:9091"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -201,6 +212,8 @@ services:
       WORKER_DURABLE_BATCH: "50"
     ports:
       - "127.0.0.1:9092:9092"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -283,6 +296,26 @@ services:
       api-1:
         condition: service_healthy
       api-2:
+        condition: service_healthy
+
+  backup:
+    image: postgres:17
+    profiles: [backup]
+    entrypoint: ["/bin/bash", "/scripts/backup-restore.sh"]
+    command: ["backup"]
+    environment:
+      DATABASE_URL: postgres://fluxpay:local_password@postgres:5432/fluxpay
+      PSP_DATABASE_URL: postgres://fluxpay_psp:local_psp_password@psp-postgres:5432/fluxpay_psp
+      PSP_B_DATABASE_URL: postgres://fluxpay_psp_b:local_psp_b_password@psp-postgres-b:5432/fluxpay_psp_b
+    volumes:
+      - ./scripts/backup-restore.sh:/scripts/backup-restore.sh:ro
+      - ./backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+      psp-postgres:
+        condition: service_healthy
+      psp-postgres-b:
         condition: service_healthy
 
   prometheus:

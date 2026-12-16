@@ -16,7 +16,7 @@ async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     let app_env = env::var("APP_ENV").unwrap_or_else(|_| "local".to_owned());
     let log_format = env::var("LOG_FORMAT").unwrap_or_else(|_| "json".to_owned());
-    fluxpay_telemetry::tracer::init(&app_env, &log_format)?;
+    fluxpay_telemetry::tracer::init_with_service(&app_env, &log_format, "fluxpay-worker")?;
 
     let args: Vec<_> = env::args().skip(1).collect();
     if !matches!(args.as_slice(), [command] if command == "run" || command == "maintenance" || command == "backfill-captures")
@@ -37,6 +37,11 @@ async fn main() -> anyhow::Result<()> {
     let encryption_key = env::var("IDEMPOTENCY_ENCRYPTION_KEY")
         .ok()
         .and_then(|value| fluxpay_api::config::decode_encryption_key(&value).ok());
+    let previous_encryption_keys = env::var("IDEMPOTENCY_ENCRYPTION_KEY_PREVIOUS")
+        .ok()
+        .map(|value| fluxpay_api::config::decode_encryption_key_list(&value))
+        .transpose()?
+        .unwrap_or_default();
 
     if let [command, merchant_id, intent_id] = args.as_slice() {
         let operation_id = match command.as_str() {
@@ -61,7 +66,12 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let infra = InfraWorker::new(pool.clone(), routing.clone(), encryption_key);
+    let infra = InfraWorker::new_with_keys(
+        pool.clone(),
+        routing.clone(),
+        encryption_key,
+        previous_encryption_keys,
+    );
     if matches!(args.as_slice(), [command] if command == "backfill-captures") {
         let count = infra.backfill_captures().await?;
         println!("{count}");

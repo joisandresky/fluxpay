@@ -4,6 +4,7 @@ FluxPay uses annotated Git tags in the form `vMAJOR.MINOR.PATCH` and aligns crat
 
 - `v1.0.0` (`ae6f743`, 2026-12-16): complete M01–M11 sandbox V1 release.
 - `v1.1.0` (2026-12-16): post-release owner-approved dashboard payment creation enhancement and version alignment.
+- `v1.2.0` (2026-12-16): Priority 1–3 bundle — performance/crash/CI gap closure, merchant routing management, dashboard manual actions, webhook test events, CSV exports, CLI/Node consumer, distributed rate limiter, webhook DNS-pinning/egress policy, master-key rotation, per-user operator RBAC, OpenTelemetry OTLP export and verified backup automation.
 
 ## Rules
 

@@ -19,8 +19,6 @@ use crate::{
     utils::response::SuccessResponse,
 };
 
-const OPERATOR_ID: &str = "operator";
-
 pub fn build_ops_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/providers", get(list_providers))
@@ -42,13 +40,14 @@ async fn list_providers(
 
 async fn configure_fault(
     State(state): State<Arc<AppState>>,
-    _: OperatorAuth,
+    auth: OperatorAuth,
     Path(provider_id): Path<String>,
     ReqJson(request): ReqJson<ProviderFaultRequest>,
 ) -> Result<(StatusCode, SuccessResponse<serde_json::Value>), ApiError> {
+    auth.require_admin()?;
     let result = state
         .ops_uc
-        .set_provider_fault(&provider_id, &request, OPERATOR_ID)
+        .set_provider_fault(&provider_id, &request, &auth.actor)
         .await?;
     Ok((
         StatusCode::CREATED,
@@ -70,15 +69,16 @@ async fn list_jobs(
 
 async fn replay_job(
     State(state): State<Arc<AppState>>,
-    _: OperatorAuth,
+    auth: OperatorAuth,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    match state.ops_uc.replay_provider_job(&id, OPERATOR_ID).await {
+    auth.require_admin()?;
+    match state.ops_uc.replay_provider_job(&id, &auth.actor).await {
         Ok(()) => return Ok(StatusCode::ACCEPTED),
         Err(CoreUsecaseError::NotFound) => {}
         Err(error) => return Err(error.into()),
     }
-    state.ops_uc.replay_durable_job(&id, OPERATOR_ID).await?;
+    state.ops_uc.replay_durable_job(&id, &auth.actor).await?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -92,22 +92,24 @@ async fn list_reconciliation(
 
 async fn recheck_case(
     State(state): State<Arc<AppState>>,
-    _: OperatorAuth,
+    auth: OperatorAuth,
     Path(id): Path<String>,
 ) -> Result<SuccessResponse<ReconciliationCase>, ApiError> {
-    let case = state.ops_uc.recheck_case(&id, OPERATOR_ID).await?;
+    auth.require_admin()?;
+    let case = state.ops_uc.recheck_case(&id, &auth.actor).await?;
     Ok(SuccessResponse::new(case))
 }
 
 async fn resolve_case(
     State(state): State<Arc<AppState>>,
-    _: OperatorAuth,
+    auth: OperatorAuth,
     Path(id): Path<String>,
     ReqJson(request): ReqJson<ResolveReconciliation>,
 ) -> Result<SuccessResponse<ReconciliationCase>, ApiError> {
+    auth.require_admin()?;
     let case = state
         .ops_uc
-        .resolve_case(&id, &request.reason, OPERATOR_ID)
+        .resolve_case(&id, &request.reason, &auth.actor)
         .await?;
     Ok(SuccessResponse::new(case))
 }

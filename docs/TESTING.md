@@ -21,3 +21,13 @@ Rust integration tests create isolated temporary databases (`#[sqlx::test]`) and
 - Playwright E2E uses a deterministic mock API fixture (`web/tests/mock-api.mjs`) by default so UI tests run without orchestrating Rust processes; the optional `playwright.real.config.ts` suite runs against a live Compose stack. Rust integration tests, Compose flows and `examples/merchant/shop.mjs` cover the real API/worker/PSP path (checkout, refund, ledger, settlement, payout, fault scenarios).
 - Compose evidence: fresh build/seed, Caddy multi-instance k6 profiles, GET-only/inbox/workflow saturation profiles, manual capture/cancel HTTP flow, automated `scripts/fault-matrix.sh` (stop/start + restart + LOST_RESPONSE + DECLINE + 3-DB backup/restore + invariants) and full real-stack browser E2E are recorded in `benchmarks/RESULTS.md`, `benchmarks/PROFILING.md`, `benchmarks/FAULT_MATRIX.md`, `docs/BACKUP.md`, and `docs/REQUIREMENTS_AUDIT.md`. Residual gaps are listed there.
 - CI workflow `.github/workflows/ci.yml` runs format, clippy, SQLx offline compile check, OpenAPI validation, Rust tests/build, web check/unit/build and Playwright E2E with a PostgreSQL 17 service; remote GitHub Actions runs were observed successful for the v1.1.0 release and main commits.
+
+
+## Priority 3 hardening checks
+
+- Distributed rate limiter: `apps/api/tests/distributed_rate_limit.rs` (postgres fixed-window shared key) + migration `20261220090000_create_rate_limit_windows`.
+- Operator RBAC: `apps/api/tests/operator_rbac.rs` (viewer read allowed, viewer mutation `403 OPERATOR_FORBIDDEN`, admin reaches handler, unknown token 401).
+- Master-key rotation: unit tests in `secret_cipher.rs` and `payment_replay.rs` (old key decrypts via previous key ring; new ciphertext requires new key).
+- Webhook SSRF/DNS pinning: unit tests in `webhook_security.rs` + existing webhook delivery tests (localhost receiver allowed under sandbox default) and Compose delivery check.
+- OpenTelemetry: unit tests in `fluxpay-telemetry` for traceparent parsing and OTLP JSON payload; optional endpoint verified manually with a local OTLP/HTTP receiver; response carries `traceparent` and logs include `trace_id`.
+- Backup automation: `scripts/backup-restore.sh verify <dir>` checks SHA-256 manifest and `pg_restore --list`; Compose `--profile backup` service; backup now self-verifies before completion.

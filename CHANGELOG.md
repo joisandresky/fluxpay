@@ -2,7 +2,7 @@
 
 All notable FluxPay sandbox releases are recorded here. Versions follow the release tags in Git; FluxPay is a sandbox and makes no production-service compatibility guarantee.
 
-## [Unreleased]
+## [1.2.0] — 2026-12-16
 
 ### Added
 - Performance gap profiles: `benchmarks/k6/get-payment.js`, `benchmarks/inbox-lag.mjs`, 25/50-VU workflow runs and recorded results in `benchmarks/RESULTS.md`.
@@ -17,11 +17,22 @@ All notable FluxPay sandbox releases are recorded here. Versions follow the rele
 - CSV exports for payments, refunds, settlements and payouts (`.../export` endpoints + dashboard buttons), formula-safe and tenant-scoped.
 - Dependency-free CLI `examples/merchant/fluxpay-cli.mjs`.
 
+### Added (Priority 3 hardening)
+- Optional PostgreSQL-backed distributed rate limiter (`API_RATE_LIMIT_DISTRIBUTED_PER_MINUTE`, migration `20261220090000_create_rate_limit_windows`).
+- Webhook egress hardening: resolve-once + all-IP validation + socket pinning (DNS rebinding defense), metadata/link-local blocking, `WEBHOOK_ALLOW_PRIVATE_ADDRESSES` policy, permanent failure for blocked targets.
+- Master-key rotation via `IDEMPOTENCY_ENCRYPTION_KEY_PREVIOUS` for webhook secrets and idempotent replay ciphertexts (decrypt old, encrypt new).
+- Per-user operator tokens/RBAC (`OPERATOR_TOKENS=actor:role:token`, admin/viewer, actor-attributed audit, 403 `OPERATOR_FORBIDDEN`).
+- Optional OpenTelemetry OTLP/HTTP JSON trace exporter + W3C `traceparent` propagation and durable job spans.
+- Backup archive verification (`scripts/backup-restore.sh verify`), automatic dump integrity checks, Compose `backup` profile and `make verify`.
+
 ### Fixed
 - Worker adaptive polling: 5 ms active/recent poll window cuts steady inbox apply p99 from 118.76 ms to 16.58 ms and reduces confirmation latency.
 - Worker metrics refresh queried missing `provider_operations.created_at`; added migration `20261218090000_add_provider_operation_created_at` and regression test.
 - `scripts/backup-restore.sh` now preserves caller-provided database URLs over `.env` for Compose drills.
 - OpenAPI version aligned to 1.1.0.
+
+### Summary
+This release bundles Priority 1 (performance/fault/CI gap closure), Priority 2 (merchant routing management, dashboard capture/cancel, webhook test events, CSV exports, CLI/Node consumer) and Priority 3 (distributed rate limiting, webhook DNS-pinning/egress policy, master-key rotation, per-user operator RBAC, OpenTelemetry OTLP export, verified automated backups).
 
 ## [1.1.0] — 2026-12-16
 

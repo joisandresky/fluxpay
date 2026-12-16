@@ -125,6 +125,9 @@ pub enum ApiError {
     #[error("owner membership required")]
     OwnerMembershipRequired,
 
+    #[error("operator admin role required")]
+    OperatorForbidden,
+
     #[error("user already have membership")]
     UserAlreadyHasMembership,
 
@@ -267,6 +270,9 @@ impl IntoResponse for ApiError {
             Self::Forbidden => forbidden("FORBIDDEN", "Insufficient permissions"),
             Self::OwnerMembershipRequired => {
                 forbidden("OWNER_MEMBERSHIP_REQUIRED", "only owner can do this :)")
+            }
+            Self::OperatorForbidden => {
+                forbidden("OPERATOR_FORBIDDEN", "Operator admin role required")
             }
             Self::RouteNotFound => not_found("Route not found"),
             Self::NotFound => not_found("Data not found"),

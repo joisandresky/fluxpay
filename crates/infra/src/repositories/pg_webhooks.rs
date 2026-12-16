@@ -18,9 +18,17 @@ pub struct PgWebhookRepository {
 
 impl PgWebhookRepository {
     pub fn new(pool: PgPool, encryption_key: [u8; 32]) -> Self {
+        Self::new_with_previous_keys(pool, encryption_key, &[])
+    }
+
+    pub fn new_with_previous_keys(
+        pool: PgPool,
+        encryption_key: [u8; 32],
+        previous_keys: &[[u8; 32]],
+    ) -> Self {
         Self {
             pool,
-            cipher: SecretCipher::new(encryption_key),
+            cipher: SecretCipher::new_with_previous(encryption_key, previous_keys),
         }
     }
 }
